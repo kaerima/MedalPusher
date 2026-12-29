@@ -1,8 +1,32 @@
 // @ts-check
 /**
  * @file audio.js
- * @description フォルダ格納リネーム不要・複数曲ランダム再生対応オーディオマネージャー
- *              （フォルダ読込 / HTTP自動走査 / audio-manifest.js / WebAudioシンセフォールバック）
+ * @description ☆☆ フォルダ格納リネーム不要・複数曲ランダム再生対応オーディオマネージャー
+ *              （フォルダ読込 / HTTP自動走査 / audio-manifest.js / WebAudioシンセ自動フォールバック）
+ *
+ * ============================================================================
+ *  BGM / SE トリガー設計一覧（今後のタイトルでは各フォルダへ音源を置くだけで差し替え可能）
+ * ============================================================================
+ *  [BGM] syncBgmWithPhase(phase, isJpPayoutActive) で自動切替
+ *    - bgm_normal    : audio/bgm/normal/        通常プッシャー稼働中
+ *    - bgm_kruun     : audio/bgm/kruun/         3D物理抽選（クルーン等）稼働中
+ *    - bgm_jp_payout : audio/bgm/jp_payout/     JACKPOT盤上払い出し中
+ *
+ *  [SE] playSe(seType) で発火（音源が無いスロットは内蔵WebAudioシンセへ自動フォールバック）
+ *    - medal          -> audio/se/medal/          メダル投入時（手動タップ/ドラッグ/AUTO）
+ *    - win            -> audio/se/win/            手前落下でメダル獲得時
+ *    - payout         -> audio/se/payout/         上段払い出し口からメダル排出時
+ *    - chucker        -> audio/se/chucker/        チャッカー（通過ゲート）通過時
+ *    - ball_drop      -> audio/se/ball_drop/      ボールが手前落下して抽選へ遷移時
+ *    - lottery_bounce -> audio/se/lottery_bounce/ 物理抽選機のピン／ポール／仕切り板バウンド時
+ *    - kruun_chucker  -> audio/se/kruun_chucker/  物理抽選の穴落下／チェッカー確定ロック時
+ *    - lottery_win    -> audio/se/lottery_win/    物理抽選の通常配当確定時
+ *    - jp             -> audio/se/jp/             JACKPOT当選ファンファーレ
+ *    - slot_start     -> audio/se/slot_start/     (任意) スロット回転開始時
+ *    - slot_stop      -> audio/se/slot_stop/      (任意) スロットリール停止時
+ *    - slot_reach     -> audio/se/slot_reach/     (任意) スロットリーチ時
+ *    - slot_win       -> audio/se/slot_win/       (任意) スロット当選時
+ * ============================================================================
  */
 
 (function initAudioModule(global) {
@@ -14,8 +38,8 @@
 
   /**
    * @typedef {'bgm_normal'|'bgm_kruun'|'bgm_jp_payout'} BgmSlotKey
-   * @typedef {'se_medal'|'se_payout'|'se_win'|'se_lottery_win'|'se_slot_start'|'se_slot_stop'|'se_slot_reach'|'se_slot_win'|'se_chucker'|'se_kruun_chucker'|'se_jp'} SeSlotKey
-   * @typedef {'medal'|'payout'|'win'|'lottery_win'|'slot_start'|'slot_stop'|'slot_reach'|'slot_win'|'chucker'|'kruun_chucker'|'jp'|'spawn'} SeType
+   * @typedef {'se_medal'|'se_payout'|'se_win'|'se_ball_drop'|'se_lottery_bounce'|'se_lottery_win'|'se_slot_start'|'se_slot_stop'|'se_slot_reach'|'se_slot_win'|'se_chucker'|'se_kruun_chucker'|'se_jp'} SeSlotKey
+   * @typedef {'medal'|'payout'|'win'|'ball_drop'|'lottery_bounce'|'lottery_win'|'slot_start'|'slot_stop'|'slot_reach'|'slot_win'|'chucker'|'kruun_chucker'|'jp'|'spawn'} SeType
    * @typedef {'loading'|'local'|'fallback'} TrackStatus
    * @typedef {{
    *   key: string,
@@ -28,21 +52,49 @@
    * }} AudioAssetStatus
    */
 
+  /**
+   * ゲームイベントと音声スロットの対応表（外部参照・ドキュメント兼用）
+   */
+  const AUDIO_TRIGGERS = Object.freeze({
+    bgm: Object.freeze({
+      pusherNormal: 'bgm_normal',
+      lotteryActive: 'bgm_kruun',
+      jpPayout: 'bgm_jp_payout'
+    }),
+    se: Object.freeze({
+      medalInsert: 'medal',
+      medalFrontWin: 'win',
+      medalPayout: 'payout',
+      chuckerPass: 'chucker',
+      ballDrop: 'ball_drop',
+      lotteryBounce: 'lottery_bounce',
+      lotteryConfirm: 'kruun_chucker',
+      lotteryWin: 'lottery_win',
+      jackpotFanfare: 'jp',
+      slotStart: 'slot_start',
+      slotStop: 'slot_stop',
+      slotReach: 'slot_reach',
+      slotWin: 'slot_win'
+    })
+  });
+
   /** @type {Readonly<Record<string, string>>} */
   const SLOT_LABELS = Object.freeze({
     bgm_normal: '通常プッシャーBGM',
-    bgm_kruun: 'クルーン抽選BGM',
+    bgm_kruun: '物理抽選BGM',
     bgm_jp_payout: 'JP払い出しBGM',
     se_medal: 'SE [メダル投入]',
     se_payout: 'SE [メダル払い出し]',
-    se_win: 'SE [手前落下メダル]',
-    se_lottery_win: 'SE [クルーンWIN]',
+    se_win: 'SE [手前落下メダル獲得]',
+    se_ball_drop: 'SE [ボール手前落下]',
+    se_lottery_bounce: 'SE [抽選バウンド]',
+    se_lottery_win: 'SE [抽選WIN確定]',
     se_slot_start: 'SE [スロット開始]',
-    se_slot_stop: 'SE [スロットリール停止]',
+    se_slot_stop: 'SE [スロット停止]',
     se_slot_reach: 'SE [スロットリーチ]',
     se_slot_win: 'SE [スロットWIN]',
-    se_chucker: 'SE [スロット用チェッカー]',
-    se_kruun_chucker: 'SE [クルーン確定]',
+    se_chucker: 'SE [チャッカー通過]',
+    se_kruun_chucker: 'SE [抽選ロック確定]',
     se_jp: 'SE [JPファンファーレ]'
   });
 
@@ -51,6 +103,8 @@
     medal: 'se_medal',
     payout: 'se_payout',
     win: 'se_win',
+    ball_drop: 'se_ball_drop',
+    lottery_bounce: 'se_lottery_bounce',
     lottery_win: 'se_lottery_win',
     slot_start: 'se_slot_start',
     slot_stop: 'se_slot_stop',
@@ -917,6 +971,16 @@
       playSynthSequence([
         { freq: 660, delay: 0, dur: 0.08, wave: 'triangle', gainMult: 0.8 },
         { freq: 880, delay: 0.055, dur: 0.11, wave: 'triangle', gainMult: 0.85 }
+      ], vol);
+    } else if (type === 'ball_drop') {
+      playSynthSequence([
+        { freq: 440, delay: 0, dur: 0.09, wave: 'triangle', gainMult: 0.85 },
+        { freq: 659.25, delay: 0.07, dur: 0.12, wave: 'triangle', gainMult: 0.9 },
+        { freq: 880, delay: 0.14, dur: 0.16, wave: 'sine', gainMult: 0.95 }
+      ], vol);
+    } else if (type === 'lottery_bounce') {
+      playSynthSequence([
+        { freq: 520, toFreq: 280, delay: 0, dur: 0.045, wave: 'triangle', gainMult: 0.72 }
       ], vol);
     } else if (type === 'lottery_win') {
       playSynthSequence([

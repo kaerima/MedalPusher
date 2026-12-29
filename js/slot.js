@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * @file slot.js
- * @description 汎用基本3リールスロット（図柄1〜9・保留消化・シンプルリーチ表示・3つ揃い払い出し）
+ * @description ☆ 差し替え前提の最小限3リールスロット例（CONFIG.features.enableSlot === true 時のみ稼働）
  */
 
 (function initSlotModule(global) {
@@ -13,8 +13,6 @@
 
   /**
    * @typedef {'lose'|'win'} SpinOutcomeKind
-   * @typedef {'none'|'reach'} DramaTone
-   * @typedef {{ reachActive: boolean, dramaTone: DramaTone, dramaBanner: string }} SpinVisualState
    * @typedef {{ kind: 'win', symbol: number, payout: number }} SpinWinEvent
    */
 
@@ -24,20 +22,12 @@
   let scrollOffsets = [3, 4, 1];
   /** @type {boolean[]} */
   let spinningFlags = [false, false, false];
-  /** @type {boolean[]} */
-  let reelStopping = [false, false, false];
-  /** @type {number[]} */
-  let reelTargetOffset = [3, 4, 1];
   /** @type {number[]} */
   let targetReels = [3, 4, 1];
 
   /** @type {SpinOutcomeKind} */
   let plannedOutcome = 'lose';
   let plannedSymbol = 1;
-  let isReachSpin = false;
-  /** @type {DramaTone} */
-  let currentDramaTone = 'none';
-  let currentDramaBanner = '';
 
   /** @type {Array<{ kind: 'win'|'lose' }>} */
   const forcedOutcomeQueue = [];
@@ -45,17 +35,19 @@
   let isSpinning = false;
   let spinElapsedSec = 0;
   let spinCooldownSec = 0;
-  let postReachHoldTimerSec = 0;
-  let reachSoundPlayedThisSpin = false;
-  let stopScheduleSec = [1.2, 1.75, 2.3];
+  const stopScheduleSec = [0.9, 1.35, 1.8];
 
   /** @type {{
-   *   onReelVisualUpdate?: (symbols: number[], offsets: number[], spinning: boolean[], visualState: SpinVisualState) => void,
+   *   onReelVisualUpdate?: (symbols: number[], offsets: number[], spinning: boolean[]) => void,
    *   onStockChanged?: () => void,
    *   onSpinWin?: (ev: SpinWinEvent) => void,
    *   onSpinLose?: () => void
    * }} */
   let slotCallbacks = {};
+
+  function isSlotEnabled() {
+    return Boolean(ConfigMod && ConfigMod.CONFIG && ConfigMod.CONFIG.features && ConfigMod.CONFIG.features.enableSlot);
+  }
 
   function playSlotSe(type) {
     const audio = MedalPusherTemplate.Audio;
@@ -84,6 +76,9 @@
   }
 
   function addStockFromChucker() {
+    if (!isSlotEnabled()) {
+      return StateMod.getData().slotStock;
+    }
     const data = StateMod.getData();
     const cap = Math.max(1, Number(ConfigMod.CONFIG.slot.stockCap) || 8);
     data.slotStock = Math.min(cap, data.slotStock + 1);
@@ -96,15 +91,20 @@
   }
 
   /**
-   * デバッグ用：強制当選／ハズレを予約する
+   * デバッグ用：強制当選／ハズレを予約する（enableSlot === true 時のみ有効）
    * @param {'win'|'lose'} kind
+   * @returns {boolean}
    */
   function queueForcedOutcome(kind) {
+    if (!isSlotEnabled()) {
+      return false;
+    }
     forcedOutcomeQueue.push({ kind: kind === 'lose' ? 'lose' : 'win' });
     if (!isSpinning && StateMod.runtime.phase === 'pusher') {
       spinCooldownSec = 0;
       startSpin({ consumeStock: false });
     }
+    return true;
   }
 
   function rollSpinResult() {
@@ -112,38 +112,36 @@
       const req = forcedOutcomeQueue.shift();
       if (req && req.kind === 'win') {
         const sym = randomSymbol();
-        return { kind: /** @type {SpinOutcomeKind} */ ('win'), symbol: sym, reels: [sym, sym, sym], reach: true };
+        return { kind: /** @type {SpinOutcomeKind} */ ('win'), symbol: sym, reels: [sym, sym, sym] };
       }
       const d1 = randomSymbol();
-      const dMiss = wrapSymbol(d1 + 1);
-      return { kind: /** @type {SpinOutcomeKind} */ ('lose'), symbol: d1, reels: [d1, d1, dMiss], reach: true };
+      const d2 = wrapSymbol(d1 + 1);
+      const d3 = wrapSymbol(d1 + 2);
+      return { kind: /** @type {SpinOutcomeKind} */ ('lose'), symbol: d1, reels: [d1, d2, d3] };
     }
 
-    const winProb = computeWinProbability();
-    if (Math.random() < winProb) {
+    if (Math.random() < computeWinProbability()) {
       const sym = randomSymbol();
-      return { kind: /** @type {SpinOutcomeKind} */ ('win'), symbol: sym, reels: [sym, sym, sym], reach: true };
+      return { kind: /** @type {SpinOutcomeKind} */ ('win'), symbol: sym, reels: [sym, sym, sym] };
     }
 
-    // ハズレ（25%でリーチハズレ）
     const d1 = randomSymbol();
-    if (Math.random() < 0.25) {
-      const dMiss = wrapSymbol(d1 + (Math.random() < 0.5 ? 1 : -1));
-      return { kind: /** @type {SpinOutcomeKind} */ ('lose'), symbol: d1, reels: [d1, d1, dMiss], reach: true };
-    }
     let d2 = randomSymbol();
     while (d2 === d1) {
       d2 = randomSymbol();
     }
     const d3 = randomSymbol();
-    return { kind: /** @type {SpinOutcomeKind} */ ('lose'), symbol: d1, reels: [d1, d2, d3], reach: false };
+    return { kind: /** @type {SpinOutcomeKind} */ ('lose'), symbol: d1, reels: [d1, d2, d3] };
   }
 
   /**
-   * スピンを1回開始する
+   * 最小限の3リールスピンを1回開始する
    * @param {{ consumeStock?: boolean }} [options]
    */
   function startSpin(options) {
+    if (!isSlotEnabled()) {
+      return;
+    }
     const data = StateMod.getData();
     const consumeStock = !options || options.consumeStock !== false;
 
@@ -159,21 +157,11 @@
     plannedOutcome = rolled.kind;
     plannedSymbol = rolled.symbol;
     targetReels = rolled.reels.slice();
-    isReachSpin = rolled.reach;
-
-    const r1Stop = 1.15;
-    const r2Stop = 1.65;
-    const r3Stop = 2.15 + (isReachSpin ? 1.45 : 0.0);
-    stopScheduleSec = [r1Stop, r2Stop, r3Stop];
 
     isSpinning = true;
     spinElapsedSec = 0;
-    reachSoundPlayedThisSpin = false;
     spinningFlags = [true, true, true];
-    reelStopping = [false, false, false];
     scrollOffsets = currentReels.slice();
-    currentDramaTone = 'none';
-    currentDramaBanner = '';
 
     if (slotCallbacks.onStockChanged) {
       slotCallbacks.onStockChanged();
@@ -183,24 +171,12 @@
   }
 
   function finishSpin() {
-    const wasReach = isReachSpin;
     isSpinning = false;
-    isReachSpin = false;
-    currentDramaTone = 'none';
-    currentDramaBanner = '';
     spinningFlags = [false, false, false];
-    reelStopping = [false, false, false];
     currentReels = targetReels.slice();
     scrollOffsets = targetReels.slice();
+    spinCooldownSec = 0.8;
     emitVisualUpdate();
-
-    spinCooldownSec = 1.2;
-    if (wasReach) {
-      postReachHoldTimerSec = plannedOutcome === 'win' ? 0.9 : 0.5;
-      spinCooldownSec = Math.max(spinCooldownSec, postReachHoldTimerSec + 0.15);
-    } else {
-      postReachHoldTimerSec = 0;
-    }
 
     if (plannedOutcome === 'lose') {
       if (slotCallbacks.onSpinLose) {
@@ -225,39 +201,12 @@
     }
   }
 
-  function isCurrentlyInReach() {
-    if (!isSpinning || !isReachSpin) {
-      return false;
-    }
-    return !spinningFlags[0] && !spinningFlags[1] && spinningFlags[2] && currentReels[0] === currentReels[1];
-  }
-
-  /**
-   * リーチ演出中または直後の結果余韻表示中か判定する
-   * （この間にボールが落下した場合、クルーン抽選をストックして演出終了後に開始する）
-   * @returns {boolean}
-   */
-  function isReachPresentationActive() {
-    if (postReachHoldTimerSec > 0) {
-      return true;
-    }
-    if (!isSpinning) {
-      return false;
-    }
-    return isCurrentlyInReach();
-  }
-
   function emitVisualUpdate() {
     if (slotCallbacks.onReelVisualUpdate) {
       slotCallbacks.onReelVisualUpdate(
         currentReels.slice(),
         scrollOffsets.slice(),
-        spinningFlags.slice(),
-        {
-          reachActive: isCurrentlyInReach(),
-          dramaTone: currentDramaTone,
-          dramaBanner: currentDramaBanner
-        }
+        spinningFlags.slice()
       );
     }
   }
@@ -267,21 +216,13 @@
    * @param {number} rawDt
    */
   function update(rawDt) {
-    if (StateMod.runtime.phase !== 'pusher' || StateMod.runtime.pusherPaused) {
-      postReachHoldTimerSec = 0;
+    if (!isSlotEnabled() || StateMod.runtime.phase !== 'pusher' || StateMod.runtime.pusherPaused) {
       return;
     }
 
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
     if (!isSpinning) {
-      if (postReachHoldTimerSec > 0) {
-        postReachHoldTimerSec = Math.max(0, postReachHoldTimerSec - dt);
-        if (spinCooldownSec > 0) {
-          spinCooldownSec = Math.max(0, spinCooldownSec - dt);
-        }
-        return;
-      }
       if (
         MedalPusherTemplate.Lottery3D &&
         typeof MedalPusherTemplate.Lottery3D.hasStockedKruun === 'function' &&
@@ -316,55 +257,16 @@
       if (!spinningFlags[i]) {
         continue;
       }
-      const destSym = targetReels[i];
-
-      if (!reelStopping[i] && spinElapsedSec >= stopScheduleSec[i]) {
-        reelStopping[i] = true;
-        const curr = scrollOffsets[i];
-        const curMod = ((curr % 9) + 9) % 9;
-        const destMod = destSym % 9;
-        let delta = (destMod - curMod + 9) % 9;
-        if (delta < 0.08) {
-          delta += 9;
-        }
-        reelTargetOffset[i] = curr + delta;
-      }
-
-      if (reelStopping[i]) {
-        const remaining = reelTargetOffset[i] - scrollOffsets[i];
-        let stopRate = scrollRate;
-        if (remaining < 1.2) {
-          stopRate = Math.max(2.8, scrollRate * (remaining / 1.2));
-        }
-        const nextOff = scrollOffsets[i] + stopRate * dt;
-        if (nextOff >= reelTargetOffset[i]) {
-          spinningFlags[i] = false;
-          reelStopping[i] = false;
-          currentReels[i] = destSym;
-          scrollOffsets[i] = destSym;
-          playSlotSe('slot_stop');
-        } else {
-          scrollOffsets[i] = nextOff;
-          currentReels[i] = wrapSymbol(Math.floor(nextOff));
-          anyStillSpinning = true;
-        }
+      if (spinElapsedSec >= stopScheduleSec[i]) {
+        spinningFlags[i] = false;
+        currentReels[i] = targetReels[i];
+        scrollOffsets[i] = targetReels[i];
+        playSlotSe('slot_stop');
       } else {
         scrollOffsets[i] = (scrollOffsets[i] + scrollRate * dt) % 9;
         currentReels[i] = wrapSymbol(Math.floor(scrollOffsets[i]));
         anyStillSpinning = true;
       }
-    }
-
-    if (isCurrentlyInReach()) {
-      currentDramaTone = 'reach';
-      currentDramaBanner = '⚡ リーチ！ ⚡';
-      if (!reachSoundPlayedThisSpin) {
-        reachSoundPlayedThisSpin = true;
-        playSlotSe('slot_reach');
-      }
-    } else {
-      currentDramaTone = 'none';
-      currentDramaBanner = '';
     }
 
     emitVisualUpdate();
@@ -376,6 +278,7 @@
 
   MedalPusherTemplate.Slot = {
     init: init,
+    isEnabled: isSlotEnabled,
     addStockFromChucker: addStockFromChucker,
     queueForcedOutcome: queueForcedOutcome,
     computeWinProbability: computeWinProbability,
@@ -383,8 +286,8 @@
     getScrollOffsets: function getOffsets() { return scrollOffsets.slice(); },
     getSpinningFlags: function getSpinning() { return spinningFlags.slice(); },
     isSpinning: function getIsSpinning() { return isSpinning; },
-    isCurrentlyInReach: isCurrentlyInReach,
-    isReachPresentationActive: isReachPresentationActive,
+    isCurrentlyInReach: function isCurrentlyInReach() { return false; },
+    isReachPresentationActive: function isReachPresentationActive() { return false; },
     update: update
   };
 })(window);

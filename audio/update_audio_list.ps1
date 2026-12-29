@@ -16,6 +16,8 @@ $slots = @(
   @{ key = 'se_medal';          rel = 'se/medal' },
   @{ key = 'se_payout';         rel = 'se/payout' },
   @{ key = 'se_win';            rel = 'se/win' },
+  @{ key = 'se_ball_drop';      rel = 'se/ball_drop' },
+  @{ key = 'se_lottery_bounce'; rel = 'se/lottery_bounce' },
   @{ key = 'se_lottery_win';    rel = 'se/lottery_win' },
   @{ key = 'se_slot_start';     rel = 'se/slot_start' },
   @{ key = 'se_slot_stop';      rel = 'se/slot_stop' },

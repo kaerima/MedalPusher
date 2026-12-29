@@ -76,7 +76,6 @@
   let sharedMedalMatPastel = /** @type {any} */ (null);
   let sharedMedalMats5 = /** @type {any[] | null} */ (null);
   let sharedMedalMats50 = /** @type {any[] | null} */ (null);
-  let jpPartyLight = /** @type {any} */ (null);
 
   let ballBody = /** @type {any} */ (null);
   let ballMesh = /** @type {any} */ (null);
@@ -113,19 +112,12 @@
   let rightStockCtx = /** @type {CanvasRenderingContext2D | null} */ (null);
   let rightStockTex = /** @type {any} */ (null);
 
-  /** @type {MonitorReelViewState & { dramaTone: string, dramaBanner: string }} */
+  /** @type {MonitorReelViewState} */
   const monitorReelState = {
     symbols: [3, 4, 1],
     scrollOffsets: [3, 4, 1],
-    spinning: [false, false, false],
-    reachActive: false,
-    dramaTone: 'none',
-    dramaBanner: ''
+    spinning: [false, false, false]
   };
-
-  let slotBannerText = '';
-  let slotBannerTone = 'normal';
-  let slotBannerTimerSec = 0;
 
   let displayWinCount = 0;
 
@@ -269,11 +261,6 @@
     const fillLight = new THREE.PointLight('#c9efff', 0.34, 30);
     fillLight.position.set(-7, 9, 6);
     scene.add(fillLight);
-
-    // JP払い出し専用スポット演出ライト（通常時は消灯）
-    jpPartyLight = new THREE.PointLight('#ffffff', 0, 38);
-    jpPartyLight.position.set(0, 10.5, 4.5);
-    scene.add(jpPartyLight);
 
     global.addEventListener('resize', handleResize);
   }
@@ -1220,11 +1207,12 @@
       ctx.restore();
     }
 
+    const slotEnabled = Boolean(ConfigMod.CONFIG.features && ConfigMod.CONFIG.features.enableSlot);
     const stockCap = Math.max(1, Number(ConfigMod.CONFIG.slot.stockCap) || 8);
     fillRoundRect(ctx, 26, 898, W - 52, 86, 43, '#ffffff', '#b9a8e8', 6);
     ctx.fillStyle = '#4b5c70';
-    ctx.font = '900 46px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-    ctx.fillText(data.slotStock + '/' + stockCap, W * 0.5, 943);
+    ctx.font = slotEnabled ? '900 46px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif' : '900 34px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+    ctx.fillText(slotEnabled ? (data.slotStock + '/' + stockCap) : 'CUSTOM', W * 0.5, 943);
 
     rightStockTex.needsUpdate = true;
   }
@@ -1268,123 +1256,99 @@
   }
 
   function drawMonitorReelsArea(ctx, data) {
-    const isReach = monitorReelState.reachActive || monitorReelState.dramaTone === 'reach';
-    const modeBg = isReach ? '#ffe8f3' : '#f2e6fa';
-    const frameBorder = isReach ? '#ff5c99' : '#d1a8eb';
+    const slotEnabled = Boolean(ConfigMod.CONFIG.features && ConfigMod.CONFIG.features.enableSlot);
+    const modeBg = '#f2e6fa';
+    const frameBorder = '#d1a8eb';
 
     fillRoundRect(ctx, 24, 122, 976, 326, 26, modeBg, frameBorder, 6);
 
-    fillRoundRect(ctx, 396, 134, 232, 38, 19, '#ffffff', frameBorder, 3);
-    ctx.fillStyle = isReach ? '#d6336c' : '#6f5b87';
-    ctx.font = '900 22px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+    fillRoundRect(ctx, 356, 134, 312, 38, 19, '#ffffff', frameBorder, 3);
+    ctx.fillStyle = '#6f5b87';
+    ctx.font = '900 20px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isReach ? '⚡ リーチ！ ⚡' : '3-REEL SLOT', 512, 154);
+    ctx.fillText(slotEnabled ? 'SIMPLE 3-REEL SLOT' : 'CUSTOM DISPLAY AREA', 512, 154);
 
-    const reelWidth = 236;
-    const reelHeight = 240;
-    const reelY = 186;
-    const reelXs = [108, 394, 680];
-    const rowStepPx = 112;
+    if (!slotEnabled) {
+      // enableSlot=false 時のカスタム画面プレースホルダー（デバッグ解除用の r1/r2/r3 UVクリック領域は維持）
+      fillRoundRect(ctx, 84, 190, 856, 232, 22, '#ffffff', '#d8c5eb', 5);
+      ctx.fillStyle = '#5a4970';
+      ctx.font = '900 34px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('CUSTOM GAME MONITOR', 512, 268);
 
-    reelXs.forEach(function drawSingleReelWindow(rx, idx) {
-      const highlightReach = monitorReelState.spinning[idx] && monitorReelState.reachActive;
-      fillRoundRect(
-        ctx,
-        rx,
-        reelY,
-        reelWidth,
-        reelHeight,
-        20,
-        highlightReach ? '#fff3f8' : '#ffffff',
-        highlightReach ? '#ff5c99' : '#c9a3e3',
-        highlightReach ? 8 : 5
-      );
+      ctx.fillStyle = '#8b79a3';
+      ctx.font = '700 21px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+      ctx.fillText('タイトル固有のミニゲーム・ステータス表示に差し替えて使用してください', 512, 322);
+      ctx.fillStyle = '#a292b8';
+      ctx.font = '700 18px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+      ctx.fillText('config.js の features.enableSlot = true で簡易スロットサンプルを有効化', 512, 366);
+    } else {
+      const reelWidth = 236;
+      const reelHeight = 240;
+      const reelY = 186;
+      const reelXs = [108, 394, 680];
+      const rowStepPx = 112;
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(rx + 6, reelY + 6, reelWidth - 12, reelHeight - 12);
-      ctx.clip();
+      reelXs.forEach(function drawSingleReelWindow(rx, idx) {
+        fillRoundRect(ctx, rx, reelY, reelWidth, reelHeight, 20, '#ffffff', '#c9a3e3', 5);
 
-      const offsetVal = monitorReelState.scrollOffsets[idx];
-      const baseIndex = Math.floor(offsetVal);
-      const frac = offsetVal - baseIndex;
-      const centerX = rx + reelWidth * 0.5;
-      const centerY = reelY + reelHeight * 0.5;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(rx + 6, reelY + 6, reelWidth - 12, reelHeight - 12);
+        ctx.clip();
 
-      for (let d = -2; d <= 2; d += 1) {
-        // 上から下へ滑らかに正回転するよう (d + frac) 方向へスクロール
-        const symNum = ((((baseIndex - d) - 1) % 9) + 9) % 9 + 1;
-        const drawY = centerY + (d + frac) * rowStepPx;
-        const distNorm = Math.min(1, Math.abs(drawY - centerY) / (reelHeight * 0.55));
-        const alpha = Math.max(0.2, 1 - distNorm * 0.65);
-        const fontSize = Math.round(112 - distNorm * 44);
+        const offsetVal = monitorReelState.scrollOffsets[idx];
+        const baseIndex = Math.floor(offsetVal);
+        const frac = offsetVal - baseIndex;
+        const centerX = rx + reelWidth * 0.5;
+        const centerY = reelY + reelHeight * 0.5;
 
-        ctx.globalAlpha = alpha;
-        ctx.font = '900 ' + fontSize + 'px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        if (symNum === 7) {
-          ctx.fillStyle = '#e63946';
-        } else if (symNum % 2 === 1) {
-          ctx.fillStyle = '#d97706';
-        } else {
-          ctx.fillStyle = '#4e4166';
+        for (let d = -2; d <= 2; d += 1) {
+          // 上から下へ滑らかに正回転するよう (d + frac) 方向へスクロール
+          const symNum = ((((baseIndex - d) - 1) % 9) + 9) % 9 + 1;
+          const drawY = centerY + (d + frac) * rowStepPx;
+          const distNorm = Math.min(1, Math.abs(drawY - centerY) / (reelHeight * 0.55));
+          const alpha = Math.max(0.2, 1 - distNorm * 0.65);
+          const fontSize = Math.round(112 - distNorm * 44);
+
+          ctx.globalAlpha = alpha;
+          ctx.font = '900 ' + fontSize + 'px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          if (symNum === 7) {
+            ctx.fillStyle = '#e63946';
+          } else if (symNum % 2 === 1) {
+            ctx.fillStyle = '#d97706';
+          } else {
+            ctx.fillStyle = '#4e4166';
+          }
+          ctx.fillText(String(symNum), centerX, drawY);
         }
-        ctx.fillText(String(symNum), centerX, drawY);
-      }
 
-      ctx.globalAlpha = 1;
-      const topShade = ctx.createLinearGradient(0, reelY, 0, reelY + 54);
-      topShade.addColorStop(0, 'rgba(220, 200, 240, 0.58)');
-      topShade.addColorStop(1, 'rgba(255, 255, 255, 0)');
-      ctx.fillStyle = topShade;
-      ctx.fillRect(rx, reelY, reelWidth, 54);
+        ctx.globalAlpha = 1;
+        const topShade = ctx.createLinearGradient(0, reelY, 0, reelY + 54);
+        topShade.addColorStop(0, 'rgba(220, 200, 240, 0.58)');
+        topShade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = topShade;
+        ctx.fillRect(rx, reelY, reelWidth, 54);
 
-      const botShade = ctx.createLinearGradient(0, reelY + reelHeight - 54, 0, reelY + reelHeight);
-      botShade.addColorStop(0, 'rgba(255, 255, 255, 0)');
-      botShade.addColorStop(1, 'rgba(220, 200, 240, 0.58)');
-      ctx.fillStyle = botShade;
-      ctx.fillRect(rx, reelY + reelHeight - 54, reelWidth, 54);
+        const botShade = ctx.createLinearGradient(0, reelY + reelHeight - 54, 0, reelY + reelHeight);
+        botShade.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        botShade.addColorStop(1, 'rgba(220, 200, 240, 0.58)');
+        ctx.fillStyle = botShade;
+        ctx.fillRect(rx, reelY + reelHeight - 54, reelWidth, 54);
 
-      ctx.strokeStyle = 'rgba(255, 130, 175, 0.45)';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(rx + 10, centerY - 52, reelWidth - 20, 104);
+        ctx.strokeStyle = 'rgba(255, 130, 175, 0.45)';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(rx + 10, centerY - 52, reelWidth - 20, 104);
 
-      ctx.restore();
-    });
-
-    // 演出中バナー（リーチ！ / 意味深揺れ / 激熱4段階）または当選結果バナーを描画
-    if (slotBannerTimerSec > 0 && slotBannerText) {
-      const bannerFill =
-        slotBannerTone === 'seven'
-          ? '#ff7ab3'
-          : slotBannerTone === 'odd'
-            ? '#ffd447'
-            : '#8ad4ff';
-      const bannerTextColor = slotBannerTone === 'odd' ? '#5c3c00' : '#ffffff';
-      fillRoundRect(ctx, 132, 266, 760, 76, 38, bannerFill, '#ffffff', 6);
-      ctx.fillStyle = bannerTextColor;
-      ctx.font = '900 32px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(slotBannerText, 512, 305);
-    } else if (monitorReelState.dramaBanner) {
-      const dramaFill =
-        monitorReelState.dramaTone === 'gekiatsu'
-          ? '#ff2e63'
-          : monitorReelState.dramaTone === 'tease'
-            ? '#9b5de5'
-            : '#ff6ba9';
-      fillRoundRect(ctx, 262, 128, 420, 48, 24, dramaFill, '#ffffff', 4);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '900 25px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(monitorReelState.dramaBanner, 472, 153);
+        ctx.restore();
+      });
     }
 
-    // スロット上段右側の常設WIN枚数カウンターバッジ
+    // モニター上段右側の常設WIN枚数カウンターバッジ
     const hasWin = displayWinCount > 0;
     fillRoundRect(
       ctx,
@@ -1443,7 +1407,7 @@
     );
   }
 
-  function sync3DBackMonitorReels(symbols3, scrollOffsets3, spinning3, visualState) {
+  function sync3DBackMonitorReels(symbols3, scrollOffsets3, spinning3) {
     for (let i = 0; i < 3; i += 1) {
       if (symbols3 && symbols3[i] !== undefined) {
         monitorReelState.symbols[i] = symbols3[i];
@@ -1457,26 +1421,6 @@
         monitorReelState.spinning[i] = Boolean(spinning3[i]);
       }
     }
-    if (visualState && typeof visualState === 'object') {
-      monitorReelState.reachActive = Boolean(visualState.reachActive);
-      monitorReelState.dramaTone = visualState.dramaTone || 'none';
-      monitorReelState.dramaBanner = visualState.dramaBanner || '';
-    } else if (typeof visualState === 'boolean') {
-      monitorReelState.reachActive = visualState;
-    }
-    markBackMonitorDirty();
-  }
-
-  /**
-   * 背面3Dモニターの中央にスロット当選バナーを一時表示する
-   * @param {string} text
-   * @param {'even'|'odd'|'seven'} tone
-   * @param {number} [durationSec=1.7]
-   */
-  function showMonitorSlotBanner(text, tone, durationSec) {
-    slotBannerText = text;
-    slotBannerTone = tone || 'even';
-    slotBannerTimerSec = typeof durationSec === 'number' ? durationSec : 1.7;
     markBackMonitorDirty();
   }
 
@@ -1653,9 +1597,6 @@
     jpPayoutCompleteHoldSec = 0;
     jpPayoutAnimSec = 0;
     pendingJpCompleteCb = null;
-    if (jpPartyLight) {
-      jpPartyLight.intensity = 0;
-    }
     updateJpPayoutOverlayUi(false);
     markBackMonitorDirty();
   }
@@ -2111,7 +2052,6 @@
       enqueueDenominationMedals(num, false);
     }
     updateJpPayoutOverlayUi(false);
-    showMonitorSlotBanner('🌟 JACKPOT 払い出し中 ' + num + 'WIN', 'seven', 4.0);
     markBackMonitorDirty();
   }
 
@@ -2221,13 +2161,6 @@
       manualInsertCooldownSec = Math.max(0, manualInsertCooldownSec - dt);
     }
 
-    if (slotBannerTimerSec > 0) {
-      slotBannerTimerSec = Math.max(0, slotBannerTimerSec - dt);
-      if (slotBannerTimerSec === 0) {
-        slotBannerText = '';
-        markBackMonitorDirty();
-      }
-    }
 
     if (!StateMod.canInsertMedal()) {
       pointerIsDown = false;
@@ -2300,23 +2233,8 @@
   }
 
   function handleQueuedPayoutDispense(dt) {
-    // JP払い出し中の3Dライト演出
     if (activeJpPayoutKind) {
       jpPayoutAnimSec += dt;
-      if (jpPartyLight) {
-        if (activeJpPayoutKind === 'rainbow') {
-          if (jpPartyLight.color && typeof jpPartyLight.color.setHSL === 'function') {
-            jpPartyLight.color.setHSL((jpPayoutAnimSec * 0.9) % 1, 0.95, 0.62);
-          }
-          jpPartyLight.intensity = 1.35 + Math.sin(jpPayoutAnimSec * 8.0) * 0.35;
-        } else {
-          const isGoldPhase = Math.sin(jpPayoutAnimSec * 5.0) >= 0;
-          if (jpPartyLight.color && typeof jpPartyLight.color.set === 'function') {
-            jpPartyLight.color.set(isGoldPhase ? '#ffd166' : '#38d9a9');
-          }
-          jpPartyLight.intensity = 1.15 + Math.sin(jpPayoutAnimSec * 6.0) * 0.25;
-        }
-      }
     }
 
     if (payoutMedalQueue.length <= 0) {
@@ -2328,9 +2246,6 @@
           jpPayoutTotalWin = 0;
           jpPayoutRemainingWin = 0;
           jpPayoutCompleteHoldSec = 0;
-          if (jpPartyLight) {
-            jpPartyLight.intensity = 0;
-          }
           updateJpPayoutOverlayUi(false);
           const audioMod = MedalPusherTemplate.Audio;
           if (audioMod && typeof audioMod.syncBgmWithPhase === 'function') {
@@ -2715,7 +2630,6 @@
     spawnOrResetFieldBall: spawnOrResetFieldBall,
     createTestBallMesh: createTestBallMesh,
     sync3DBackMonitorReels: sync3DBackMonitorReels,
-    showMonitorSlotBanner: showMonitorSlotBanner,
     addDisplayWin: addDisplayWin,
     markBackMonitorDirty: markBackMonitorDirty,
     getDebugGeometrySnapshot: getDebugGeometrySnapshot,

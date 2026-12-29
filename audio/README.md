@@ -5,35 +5,36 @@
 
 ---
 
-## フォルダ構成（全14枠）
+## フォルダ構成（全16枠）
 
 ### BGM（3枠）
 - `audio/bgm/normal/`    : 通常プッシャーBGM
 - `audio/bgm/kruun/`     : 物理クルーン抽選BGM
 - `audio/bgm/jp_payout/` : ジャックポット払い出しBGM
 
-### 効果音（SE・11枠）
-- `audio/se/medal/`         : メダル投入音
-- `audio/se/payout/`        : メダル払い出し音（短音は1枚ごとに再生、長めの音は連続払い出し中に自動で重ねず再生）
-- `audio/se/win/`           : 手前落下メダル獲得音
-- `audio/se/lottery_win/`   : クルーンWIN獲得音
-- `audio/se/slot_start/`    : スロット回転開始音
-- `audio/se/slot_stop/`     : スロット各リール停止音
-- `audio/se/slot_reach/`    : スロットリーチ音
-- `audio/se/slot_win/`      : スロット当選WIN獲得音
-- `audio/se/chucker/`       : スロット用チェッカー通過音（プッシャー盤面）
-- `audio/se/kruun_chucker/` : クルーン穴落下・結果確定音
-- `audio/se/jp/`            : ジャックポットファンファーレ
+### 効果音（SE・13枠）
+- `audio/se/medal/`          : メダル投入音
+- `audio/se/payout/`         : メダル払い出し音（短音は1枚ごとに再生、長めの音は連続払い出し中に自動で重ねず再生）
+- `audio/se/win/`            : 手前落下メダル獲得音
+- `audio/se/ball_drop/`      : ボール手前落下音（物理抽選へ遷移時）
+- `audio/se/lottery_bounce/` : 物理抽選中のバウンド／衝突音
+- `audio/se/lottery_win/`    : クルーンWIN獲得音
+- `audio/se/slot_start/`     : スロット回転開始音（`enableSlot: true` 時）
+- `audio/se/slot_stop/`      : スロット各リール停止音（`enableSlot: true` 時）
+- `audio/se/slot_reach/`     : スロットリーチ音（拡張用）
+- `audio/se/slot_win/`       : スロット当選WIN獲得音（`enableSlot: true` 時）
+- `audio/se/chucker/`        : チェッカー通過音（プッシャー盤面）
+- `audio/se/kruun_chucker/`  : クルーン穴落下・結果確定音
+- `audio/se/jp/`             : ジャックポットファンファーレ
 
 ※フォルダが空の枠は、エラー停止せず内蔵 WebAudio シンセ音源へ自動フォールバックします。
+※各トリガーの呼び出し箇所と役割の一覧は `js/audio.js` 冒頭のコメントおよび `AUDIO_TRIGGERS` を参照してください。
 
 ---
 
-## 反映方法（3通りに対応）
+## 反映方法（2通りに対応）
 
-1. **ゲーム内から直接読込（リネーム不要・即反映）**
-   - 設定モーダル（⚙️）→「📁 audioフォルダ読込（リネーム不要）」ボタンから `audio` フォルダを選択すると、その場で全枠の音源を自動認識します。
-2. **バッチファイルで自動リスト生成（`file://` 直開き対応）**
+1. **バッチファイルで自動リスト生成（`file://` 直開き対応）**
    - 音源を配置・入れ替えた後に `audio/update_audio_list.bat` をダブルクリックすると、`js/audio-manifest.js` が自動更新され、次回から `index.html` を直接開くだけで反映されます。
-3. **ローカルHTTPサーバー経由（自動スキャン）**
+2. **ローカルHTTPサーバー経由（自動スキャン）**
    - ディレクトリ一覧を返すローカルサーバー（例：Python `http.server` 等）で開いた場合は、各フォルダを自動走査して新しいファイルを即認識します。

@@ -41,6 +41,10 @@
       configKey: 'medalPusherTemplate_customConfig_v1'
     },
 
+    features: {
+      enableSlot: false
+    },
+
     assets: {
       audioExtensions: ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.webm'],
       audioFolders: {
@@ -50,6 +54,8 @@
         se_medal: './audio/se/medal/',
         se_payout: './audio/se/payout/',
         se_win: './audio/se/win/',
+        se_ball_drop: './audio/se/ball_drop/',
+        se_lottery_bounce: './audio/se/lottery_bounce/',
         se_lottery_win: './audio/se/lottery_win/',
         se_slot_start: './audio/se/slot_start/',
         se_slot_stop: './audio/se/slot_stop/',

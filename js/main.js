@@ -42,6 +42,12 @@
             PhysicsMod.markBackMonitorDirty();
           }
         },
+        onDebugSpawnBall: function handleDebugSpawnBall() {
+          if (threeReady) {
+            PhysicsMod.spawnOrResetFieldBall(true);
+            UiMod.showWinToast('テストボールを再投入しました');
+          }
+        },
         onDebugAddStock: function handleDebugAddStock(amount) {
           for (let i = 0; i < amount; i += 1) {
             SlotMod.addStockFromChucker();
@@ -113,9 +119,9 @@
 
       // 5. スロット初期化（背面3Dモニターへの縦スクロール・リーチ・当選結果連動）
       SlotMod.init({
-        onReelVisualUpdate: function handleReelUpdate(symbols, offsets, spinning, visualState) {
+        onReelVisualUpdate: function handleReelUpdate(symbols, offsets, spinning) {
           if (threeReady) {
-            PhysicsMod.sync3DBackMonitorReels(symbols, offsets, spinning, visualState);
+            PhysicsMod.sync3DBackMonitorReels(symbols, offsets, spinning);
           }
         },
         onStockChanged: function handleStockChanged() {
@@ -126,11 +132,9 @@
         onSpinWin: function handleSpinWin(ev) {
           if (threeReady) {
             PhysicsMod.queuePayoutMedals(ev.payout);
-            const bannerText = ev.symbol + '' + ev.symbol + '' + ev.symbol + ' WIN! +' + ev.payout;
-            PhysicsMod.showMonitorSlotBanner(bannerText, 'win', 1.8);
           }
           AudioMod.playSe('slot_win');
-          UiMod.showWinToast('スロット当選 +' + ev.payout + ' WIN');
+          UiMod.showWinToast('スロット当選 ' + ev.symbol + ev.symbol + ev.symbol + ' (+' + ev.payout + ' WIN)');
           UiMod.refreshHud();
         }
       });
@@ -193,6 +197,7 @@
             UiMod.refreshHud();
           },
           onBallFellToKruun: function handleBallDrop() {
+            AudioMod.playSe('ball_drop');
             LotteryMod.handleBallDroppedFromPusher(function respawnAfterKruun() {
               PhysicsMod.spawnOrResetFieldBall(true);
               UiMod.refreshHud();
@@ -206,8 +211,7 @@
         PhysicsMod.sync3DBackMonitorReels(
           SlotMod.getCurrentReels(),
           SlotMod.getScrollOffsets(),
-          SlotMod.getSpinningFlags(),
-          SlotMod.isCurrentlyInReach()
+          SlotMod.getSpinningFlags()
         );
       }
 

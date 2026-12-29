@@ -13,6 +13,8 @@
     se_medal: [],
     se_payout: [],
     se_win: [],
+    se_ball_drop: [],
+    se_lottery_bounce: [],
     se_lottery_win: [],
     se_slot_start: [],
     se_slot_stop: [],

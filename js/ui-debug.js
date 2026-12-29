@@ -70,7 +70,6 @@
     const settingsBtn = document.getElementById('btn-settings');
     if (settingsBtn) {
       settingsBtn.addEventListener('click', function onOpenSettings() {
-        populateAudioCheckList();
         refreshSettingsControls();
         openModal('settings-modal');
       });
@@ -326,31 +325,6 @@
       });
     }
 
-    // audio/ フォルダ直接読込（リネーム不要・複数曲ランダム再生対応）
-    const btnLoadAudioFolder = document.getElementById('btn-load-audio-folder');
-    const inputAudioFolder = /** @type {HTMLInputElement | null} */ (document.getElementById('input-audio-folder'));
-    const audioFolderStatus = document.getElementById('audio-folder-status');
-    if (btnLoadAudioFolder && inputAudioFolder) {
-      btnLoadAudioFolder.addEventListener('click', function onPickAudioFolder() {
-        inputAudioFolder.value = '';
-        inputAudioFolder.click();
-      });
-      inputAudioFolder.addEventListener('change', function onAudioFolderSelected() {
-        const files = inputAudioFolder.files;
-        if (!files || files.length === 0 || !AudioMod || typeof AudioMod.loadAudioFromDirectoryFiles !== 'function') {
-          return;
-        }
-        const res = AudioMod.loadAudioFromDirectoryFiles(files);
-        if (audioFolderStatus) {
-          audioFolderStatus.textContent = res.totalFiles > 0
-            ? 'フォルダ読込完了：' + res.loadedSlots + '枠 / 計' + res.totalFiles + '曲を認識（複数曲はランダム再生）'
-            : '対応音声ファイル（bgm/種別/ または se/種別/ 直下）が見つかりませんでした';
-        }
-        populateAudioCheckList();
-        showWinToast(res.totalFiles > 0 ? '音源 ' + res.totalFiles + '曲を読込完了！' : '該当音源が見つかりません');
-      });
-    }
-
     // デバッグ：クイック操作・強制スロット
     const dbgAddMedals = document.getElementById('btn-debug-add-medals');
     if (dbgAddMedals) {
@@ -360,9 +334,25 @@
       });
     }
 
+    const dbgSpawnBall = document.getElementById('btn-debug-spawn-ball');
+    if (dbgSpawnBall) {
+      dbgSpawnBall.addEventListener('click', function onDbgSpawnBall() {
+        closeActiveModal();
+        if (typeof uiCallbacks.onDebugSpawnBall === 'function') {
+          uiCallbacks.onDebugSpawnBall();
+        }
+        showWinToast('ボールを再投入しました');
+        refreshHud();
+      });
+    }
+
     const dbgAddStock = document.getElementById('btn-debug-add-stock');
     if (dbgAddStock) {
       dbgAddStock.addEventListener('click', function onDbgAddStock() {
+        if (!ConfigMod.CONFIG.features || !ConfigMod.CONFIG.features.enableSlot) {
+          showWinToast('スロットは現在OFFです（config.js の features.enableSlot）');
+          return;
+        }
         if (uiCallbacks.onDebugAddStock) {
           uiCallbacks.onDebugAddStock(2);
         }
@@ -373,6 +363,10 @@
     const dbgForceWin = document.getElementById('btn-debug-force-win');
     if (dbgForceWin) {
       dbgForceWin.addEventListener('click', function onDbgForceWin() {
+        if (!ConfigMod.CONFIG.features || !ConfigMod.CONFIG.features.enableSlot) {
+          showWinToast('スロットは現在OFFです（config.js の features.enableSlot）');
+          return;
+        }
         closeActiveModal();
         if (typeof uiCallbacks.onDebugForceSpin === 'function') {
           uiCallbacks.onDebugForceSpin('win');
@@ -384,6 +378,10 @@
     const dbgForceLose = document.getElementById('btn-debug-force-lose');
     if (dbgForceLose) {
       dbgForceLose.addEventListener('click', function onDbgForceLose() {
+        if (!ConfigMod.CONFIG.features || !ConfigMod.CONFIG.features.enableSlot) {
+          showWinToast('スロットは現在OFFです（config.js の features.enableSlot）');
+          return;
+        }
         closeActiveModal();
         if (typeof uiCallbacks.onDebugForceSpin === 'function') {
           uiCallbacks.onDebugForceSpin('lose');
@@ -746,29 +744,6 @@
     refreshSettingsControls();
     refreshHud();
     showWinToast('バックアップを復元しました！');
-  }
-
-  function populateAudioCheckList() {
-    const listEl = document.getElementById('audio-status-list');
-    if (!listEl || !AudioMod || typeof AudioMod.getAudioAssetStatusMap !== 'function') {
-      return;
-    }
-    const map = AudioMod.getAudioAssetStatusMap();
-    listEl.innerHTML = '';
-    Object.keys(map).forEach(function renderAudioRow(key) {
-      const item = map[key];
-      const li = document.createElement('li');
-      const count = Array.isArray(item.files) ? item.files.length : 0;
-      let badge = '⏳ 確認中';
-      if (item.status === 'local' && count > 0) {
-        badge = count > 1 ? '✅ ' + count + '曲(ランダム)' : '✅ 1曲';
-      } else if (item.status === 'fallback') {
-        badge = '🎹 シンセ自動再生';
-      }
-      const label = item.label || item.key;
-      li.textContent = badge + ' ' + label + ' (' + item.path + ')';
-      listEl.appendChild(li);
-    });
   }
 
   function refreshAchievementsModal() {
