@@ -17,7 +17,7 @@
    * @property {any} mesh THREE.Mesh
    * @property {boolean} chuckerChecked チャッカー判定済みフラグ
    * @property {number} ageSec 生成からの経過秒数
-   * @property {1 | 5 | 50} medalValue メダル額面（1 / 5 / 50 WIN）
+   * @property {number} medalValue メダル額面（1 / 10 / 100 / 1000 / ... WIN）
    */
 
   /**
@@ -72,14 +72,18 @@
   /** @type {ActiveMedal[]} */
   const activeMedals = [];
   let sharedMedalGeo = /** @type {any} */ (null);
-  let sharedMedalMatGold = /** @type {any} */ (null);
-  let sharedMedalMatPastel = /** @type {any} */ (null);
-  let sharedMedalMats5 = /** @type {any[] | null} */ (null);
-  let sharedMedalMats50 = /** @type {any[] | null} */ (null);
+  /** @type {Map<number, any[]>} */
+  const medalMatCache = new Map();
+
+  // 一時的なアイテムバフ補正
+  let tempBlockSideHoles = false;
+  let tempPusherSpeedMult = 1.0;
 
   let ballBody = /** @type {any} */ (null);
   let ballMesh = /** @type {any} */ (null);
   let ballActiveOnField = false;
+  /** @type {'none'|'rock'|'sp'} */
+  let activeBallKind = 'none';
   let ballRailRollActive = false;
   let ballRailElapsedSec = 0;
   let ballRailCurrentDurSec = 1.25;
@@ -121,7 +125,7 @@
 
   let displayWinCount = 0;
 
-  /** @type {Array<1 | 5 | 50>} */
+  /** @type {number[]} */
   const payoutMedalQueue = [];
   let payoutDisplayCapped = false;
   let payoutSpawnCooldownSec = 0;
@@ -153,7 +157,11 @@
    *   onBallFellToKruun?: () => void,
    *   onDebugTargetClick?: (targetId: string) => void,
    *   onMonitorAction?: (actionId: string) => void,
-   *   onMedalInserted?: (bonusWin: number) => void
+   *   onMedalInserted?: (bonusWin: number) => void,
+   *   onBoardPointerInput?: (side: number) => boolean,
+   *   onAutoBurstRequest?: (count: number) => void,
+   *   onPowerGaugePointerDown?: (raycaster: any) => number,
+   *   onPowerGaugePointerMove?: (raycaster: any, lockSide: number) => number
    * }} */
   let callbacks = {};
 
@@ -169,22 +177,22 @@
     upperDepth: 7.8,
     upperHeight: 0.84,
     pusherCenterY: 0.46,
-    backWallZ: -4.35,
+    backWallZ: -3.82,
     sideWallEndZ: 1.85,
-    insertBaseZ: -3.6
+    insertBaseZ: -3.15
   });
 
-  // 3D背面モニター寸法・レイアウト定数 (Canvas 1024 x 640)
-  // モニター下端が物理背面壁(Z = -4.35)より奥に収まるよう配置し、メダルめり込みを完全防止
+  // 3D背面モニター寸法・レイアウト定数 (背面パチンコ盤面の上部に統合配置)
+  // ローカルPNG画像はWebGL Tainted Canvas回避のためDOMオーバーレイをこの4隅の内接矩形に投影して表示する
   const MONITOR = Object.freeze({
     canvasW: 1024,
-    canvasH: 640,
-    planeW: 9.4,
-    planeH: 5.9,
-    centerY: 4.58,
-    posZ: -4.82,
-    tiltX: -0.08,
-    frameDepth: 0.46
+    canvasH: 492,
+    planeW: 7.6,
+    planeH: 3.65,
+    centerY: 7.55,
+    posZ: -4.40,
+    tiltX: 0,
+    frameDepth: 0.36
   });
 
   /**
@@ -210,7 +218,7 @@
     bindCanvasPointerEvents();
 
     populateInitialFieldMedals();
-    spawnOrResetFieldBall(false);
+    // ボールは基本なし（岩石ミッション時は岩石ボール、ボス討伐時はSPボールを投入）
     applyCameraPreset(StateMod.getData().settings.cameraPreset);
     markBackMonitorDirty();
     renderBackMonitorCanvas();
@@ -222,13 +230,13 @@
   function initThreeScene() {
     const THREE = global.THREE;
     scene = new THREE.Scene();
-    scene.background = new THREE.Color('#fff6fb');
-    scene.fog = new THREE.Fog('#fff6fb', 34, 64);
+    scene.background = new THREE.Color('#1b172c');
+    scene.fog = new THREE.Fog('#1b172c', 44, 88);
 
     const width = containerEl ? containerEl.clientWidth || 800 : 800;
     const height = containerEl ? containerEl.clientHeight || 600 : 600;
 
-    camera = new THREE.PerspectiveCamera(45, width / Math.max(1, height), 0.1, 120);
+    camera = new THREE.PerspectiveCamera(44, width / Math.max(1, height), 0.1, 140);
 
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     renderer.setSize(width, height);
@@ -241,32 +249,63 @@
       containerEl.appendChild(renderer.domElement);
     }
 
-    const hemiLight = new THREE.HemisphereLight('#ffffff', '#f7d6e8', 0.62);
-    hemiLight.position.set(0, 22, 0);
+    const hemiLight = new THREE.HemisphereLight('#fff4e0', '#2b2442', 0.72);
+    hemiLight.position.set(0, 26, 4);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight('#fffbf0', 0.56);
-    dirLight.position.set(6, 18, 12);
+    const dirLight = new THREE.DirectionalLight('#fff8dc', 0.72);
+    dirLight.position.set(7, 22, 16);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.width = 1024;
     dirLight.shadow.mapSize.height = 1024;
     dirLight.shadow.camera.near = 2;
-    dirLight.shadow.camera.far = 48;
-    dirLight.shadow.camera.left = -12;
-    dirLight.shadow.camera.right = 12;
-    dirLight.shadow.camera.top = 13;
-    dirLight.shadow.camera.bottom = -13;
+    dirLight.shadow.camera.far = 56;
+    dirLight.shadow.camera.left = -14;
+    dirLight.shadow.camera.right = 14;
+    dirLight.shadow.camera.top = 18;
+    dirLight.shadow.camera.bottom = -14;
     scene.add(dirLight);
 
-    const fillLight = new THREE.PointLight('#c9efff', 0.34, 30);
-    fillLight.position.set(-7, 9, 6);
+    const fillLight = new THREE.PointLight('#6ec8ff', 0.42, 40);
+    fillLight.position.set(-8, 12, 10);
     scene.add(fillLight);
 
     global.addEventListener('resize', handleResize);
   }
 
   /**
-   * カメラアングルプリセットを適用する
+   *NearestFilter適用のピクセルアート風CanvasTextureを作成するヘルパー
+   * @param {number} sizeW
+   * @param {number} sizeH
+   * @param {(ctx: CanvasRenderingContext2D, w: number, h: number) => void} drawFn
+   * @param {number} [repeatX=1]
+   * @param {number} [repeatY=1]
+   */
+  function createPixelCanvasTexture(sizeW, sizeH, drawFn, repeatX, repeatY) {
+    const THREE = global.THREE;
+    const canvas = document.createElement('canvas');
+    canvas.width = sizeW;
+    canvas.height = sizeH;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = false;
+      drawFn(ctx, sizeW, sizeH);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    if ((repeatX && repeatX > 1) || (repeatY && repeatY > 1)) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX || 1, repeatY || 1);
+    }
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /**
+   * カメラアングルプリセットを適用する（全体.png通り背面パチンコ〜手前プッシャーまで一望）
    * @param {'standard'|'overhead'} preset
    */
   function applyCameraPreset(preset) {
@@ -275,17 +314,16 @@
     }
     currentCameraPreset = preset === 'overhead' ? 'overhead' : 'standard';
     const aspect = camera.aspect || 1.33;
-    // PC(aspect>=0.88)は1.0のまま維持し、スマホ縦画面(aspect<0.88)は左右レールが画面ぎりぎりに収まる距離へ寄せる
-    const narrowScale = aspect < 0.88
-      ? Math.max(1.0, Math.min(1.6, 0.348 + 0.496 / Math.max(0.42, aspect)))
+    const narrowScale = aspect < 0.95
+      ? Math.max(1.0, Math.min(1.85, 0.36 + 0.62 / Math.max(0.42, aspect)))
       : 1.0;
 
     if (currentCameraPreset === 'overhead') {
-      camera.position.set(0, 19.8 * narrowScale, 17.6 * narrowScale);
-      camera.lookAt(0, 0.9, 2.7);
+      camera.position.set(0, 21.5 * narrowScale, 19.5 * narrowScale);
+      camera.lookAt(0, 1.2, 2.5);
     } else {
-      camera.position.set(0, 13.2 * narrowScale, 21.6 * narrowScale);
-      camera.lookAt(0, 1.5, 2.7);
+      camera.position.set(0, 11.7 * narrowScale, 25.5 * narrowScale);
+      camera.lookAt(0, 3.1, 2.1);
     }
   }
 
@@ -449,7 +487,7 @@
     const CANNON = global.CANNON;
     const pCfg = ConfigMod.CONFIG.physics;
     const rawPct = Number(pCfg.sideHoleSizePercent);
-    const holePct = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : 100;
+    const holePct = tempBlockSideHoles ? 0 : (Number.isFinite(rawPct) ? Math.max(0, Math.min(100, rawPct)) : 100);
     const rawH = Number(pCfg.sideHoleHeight);
     const holeH = Number.isFinite(rawH) ? Math.max(0, Math.min(1.0, rawH)) : 0.34;
 
@@ -516,12 +554,20 @@
     const THREE = global.THREE;
     const CANNON = global.CANNON;
 
+    const slopeTex = createPixelCanvasTexture(16, 16, function drawSlopePx(ctx, w, h) {
+      ctx.fillStyle = '#3f6b5c';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#538976';
+      ctx.fillRect(0, 0, w, 4);
+      ctx.fillRect(2, 6, 4, 4);
+      ctx.fillRect(10, 10, 4, 4);
+      ctx.fillStyle = '#2d4d42';
+      ctx.fillRect(0, 14, w, 2);
+    }, 2, 1);
     const slopeMat = new THREE.MeshStandardMaterial({
-      color: '#a3dec7',
-      emissive: '#3e8a70',
-      emissiveIntensity: 0.08,
-      roughness: 0.35,
-      metalness: 0.14
+      map: slopeTex,
+      roughness: 0.45,
+      metalness: 0.08
     });
 
     const unitGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -624,42 +670,52 @@
       pCfg.medalRadius,
       pCfg.medalRadius,
       pCfg.medalThickness,
-      20
+      16
     );
-    sharedMedalMatGold = new THREE.MeshStandardMaterial({
-      color: '#e8b93a',
-      emissive: '#4d3500',
-      emissiveIntensity: 0.1,
-      metalness: 0.42,
-      roughness: 0.34
-    });
-    sharedMedalMatPastel = new THREE.MeshStandardMaterial({
-      color: '#f2ca52',
-      emissive: '#593d00',
-      emissiveIntensity: 0.08,
-      metalness: 0.42,
-      roughness: 0.34
-    });
-    sharedMedalMats5 = createSpecialMedalMaterials(5);
-    sharedMedalMats50 = createSpecialMedalMaterials(50);
+    medalMatCache.clear();
+    getMedalMaterialsForValue(1);
 
-    // 1. 下段固定ステージ床 (厚さ2.0の厚板でメダル透過・すり抜けを完全防止、上面は Y = 0.0)
+    // 1. 下段固定ステージ床 (ドット石畳テクスチャ + NearestFilter)
+    const lowerFloorTex = createPixelCanvasTexture(32, 32, function drawFloorPx(ctx, w, h) {
+      ctx.fillStyle = '#3b4a5e';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#475a73';
+      ctx.fillRect(2, 2, 12, 12);
+      ctx.fillRect(18, 2, 12, 12);
+      ctx.fillRect(2, 18, 12, 12);
+      ctx.fillRect(18, 18, 12, 12);
+      ctx.fillStyle = '#2a3545';
+      ctx.fillRect(0, 15, w, 2);
+      ctx.fillRect(15, 0, 2, h);
+      ctx.fillStyle = '#5c728f';
+      ctx.fillRect(3, 3, 2, 2);
+      ctx.fillRect(19, 19, 2, 2);
+    }, 4, 7);
     const lowerGeo = new THREE.BoxGeometry(FIELD.lowerWidth, FIELD.lowerThickness, FIELD.lowerDepth);
     const lowerMat = new THREE.MeshStandardMaterial({
-      color: '#bcebd9',
-      roughness: 0.42,
-      metalness: 0.05
+      map: lowerFloorTex,
+      roughness: 0.55,
+      metalness: 0.06
     });
     const lowerMesh = new THREE.Mesh(lowerGeo, lowerMat);
     lowerMesh.position.set(0, -FIELD.lowerThickness * 0.5, FIELD.lowerCenterZ);
     lowerMesh.receiveShadow = true;
     scene.add(lowerMesh);
 
-    const laneDecorGeo = new THREE.PlaneGeometry(3.9, FIELD.lowerDepth - 2.0);
+    const laneDecorGeo = new THREE.PlaneGeometry(3.8, FIELD.lowerDepth - 2.0);
+    const laneTex = createPixelCanvasTexture(16, 16, function drawLanePx(ctx, w, h) {
+      ctx.fillStyle = '#2f4552';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#d4b34e';
+      ctx.fillRect(0, 0, 2, h);
+      ctx.fillRect(w - 2, 0, 2, h);
+      ctx.fillStyle = '#3d5c6e';
+      ctx.fillRect(4, 4, 8, 8);
+    }, 1, 5);
     const laneDecorMat = new THREE.MeshBasicMaterial({
-      color: '#fff4cf',
+      map: laneTex,
       transparent: true,
-      opacity: 0.58
+      opacity: 0.68
     });
     const laneDecor = new THREE.Mesh(laneDecorGeo, laneDecorMat);
     laneDecor.rotation.x = -Math.PI / 2;
@@ -675,12 +731,26 @@
     lowerBody.position.set(0, -FIELD.lowerThickness * 0.5, FIELD.lowerCenterZ);
     world.addBody(lowerBody);
 
-    // 2. 上段可動プッシャー（pusherPhysMat + tiltRad 反映、最前進でも後端-4.9が奥壁-4.6より奥に重なり隙間ゼロ）
+    // 2. 上段可動プッシャー（レトロRPG調ドット木枠＆石板＋NearestFilter）
+    const pusherTex = createPixelCanvasTexture(32, 32, function drawPusherPx(ctx, w, h) {
+      ctx.fillStyle = '#704437';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#8b5744';
+      ctx.fillRect(2, 2, 28, 28);
+      ctx.fillStyle = '#4e2d24';
+      ctx.fillRect(0, 10, w, 2);
+      ctx.fillRect(0, 22, w, 2);
+      ctx.fillStyle = '#f2c14e';
+      ctx.fillRect(2, 2, 2, 2);
+      ctx.fillRect(28, 2, 2, 2);
+      ctx.fillRect(2, 28, 2, 2);
+      ctx.fillRect(28, 28, 2, 2);
+    }, 2, 2);
     const pusherGeo = new THREE.BoxGeometry(FIELD.upperWidth, FIELD.upperHeight, FIELD.upperDepth);
     const pusherMat = new THREE.MeshStandardMaterial({
-      color: '#f5a9c5',
-      roughness: 0.38,
-      metalness: 0.06
+      map: pusherTex,
+      roughness: 0.52,
+      metalness: 0.08
     });
     pusherMesh = new THREE.Mesh(pusherGeo, pusherMat);
     pusherMesh.castShadow = true;
@@ -690,7 +760,7 @@
     scene.add(pusherMesh);
 
     const lipGeo = new THREE.BoxGeometry(FIELD.upperWidth - 0.1, 0.12, 0.24);
-    const lipMat = new THREE.MeshStandardMaterial({ color: '#fff8fb', roughness: 0.28 });
+    const lipMat = new THREE.MeshStandardMaterial({ color: '#f2c14e', roughness: 0.35, metalness: 0.25 });
     const lipMesh = new THREE.Mesh(lipGeo, lipMat);
     lipMesh.position.set(0, FIELD.upperHeight * 0.5 + 0.01, FIELD.upperDepth * 0.5 - 0.13);
     pusherMesh.add(lipMesh);
@@ -707,11 +777,11 @@
     pusherBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), tiltRad);
     world.addBody(pusherBody);
 
-    // 3. 固定スクレーパー壁：物理コライダー前面を Z = FIELD.backWallZ (-4.35) に揃え、
-    //    底面 Y=0.35〜上面 Y=5.8 まで隙間なく塞いでメダルが奥壁や3Dモニターへめり込むのを完全防止
+    // 3. 固定スクレーパー壁：物理コライダー前面を Z = FIELD.backWallZ (-3.82、スロープ先端直下) に揃え、
+    //    底面 Y=0.86（上段プッシャー上面0.88すれすれ）〜上面 Y=5.8 まで隙間なく塞ぎメダルの奥潜りを完全防止
     const wallDepth = 1.4;
-    const colliderHeight = 5.45;
-    const colliderBottomY = 0.35;
+    const colliderHeight = 4.94;
+    const colliderBottomY = 0.86;
     const backWallBody = new CANNON.Body({ mass: 0, material: stagePhysMat });
     backWallBody.addShape(
       new CANNON.Box(new CANNON.Vec3((FIELD.lowerWidth + 1.2) * 0.5, colliderHeight * 0.5, wallDepth * 0.5))
@@ -719,12 +789,12 @@
     backWallBody.position.set(0, colliderBottomY + colliderHeight * 0.5, FIELD.backWallZ - wallDepth * 0.5);
     world.addBody(backWallBody);
 
-    // 見た目用の下段スクレーパーベゼル（モニター下端 Y=1.63 まで隙間なく繋ぎ、メダルが説明文を隠しにくくする）
+    // 見た目用の下段スクレーパーベゼル（スロープ下に隙間・暗がりが見えないよう前面Z=-3.82、上面Y=1.18付近に揃える）
     const bezelMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(FIELD.lowerWidth + 0.9, 1.32, wallDepth),
-      new THREE.MeshStandardMaterial({ color: '#f4c2dc', roughness: 0.38, metalness: 0.06 })
+      new THREE.BoxGeometry(FIELD.lowerWidth + 0.9, 0.34, wallDepth),
+      new THREE.MeshStandardMaterial({ color: '#393252', roughness: 0.55, metalness: 0.1 })
     );
-    bezelMesh.position.set(0, 1.00, FIELD.backWallZ - wallDepth * 0.5);
+    bezelMesh.position.set(0, 1.01, FIELD.backWallZ - wallDepth * 0.5);
     bezelMesh.castShadow = true;
     bezelMesh.receiveShadow = true;
     scene.add(bezelMesh);
@@ -732,27 +802,23 @@
     // 奥へはみ出す上段プッシャー後部を自然に隠す筐体背面カバー
     const backCoverMesh = new THREE.Mesh(
       new THREE.BoxGeometry(FIELD.lowerWidth + 1.4, 2.4, 5.8),
-      new THREE.MeshStandardMaterial({ color: '#e6d6f5', roughness: 0.55 })
+      new THREE.MeshStandardMaterial({ color: '#241e38', roughness: 0.65 })
     );
     backCoverMesh.position.set(0, 0.85, FIELD.backWallZ - 3.6);
     scene.add(backCoverMesh);
 
-    // 4. 左右サイドウォール：
-    //    上段〜中段(Z = -5.75 〜 +1.85)は床まで塞ぐ通常壁、
-    //    下段(Z = +1.85 〜 frontDropZ+0.35)は底面 Y=0.34 に横穴スリットを残した筐体サイド壁＋外側カバーで
-    //    横に流れるメダルを外から目立たなくする
     const upperWallStartZ = FIELD.backWallZ - wallDepth;
     const upperWallLen = FIELD.sideWallEndZ - upperWallStartZ;
     const upperWallCenterZ = (FIELD.sideWallEndZ + upperWallStartZ) * 0.5;
-    addStaticBox(-FIELD.lowerWidth * 0.5 - 0.35, 1.5, upperWallCenterZ, 0.7, 3.8, upperWallLen, '#cddfff', stagePhysMat);
-    addStaticBox(FIELD.lowerWidth * 0.5 + 0.35, 1.5, upperWallCenterZ, 0.7, 3.8, upperWallLen, '#cddfff', stagePhysMat);
+    addStaticBox(-FIELD.lowerWidth * 0.5 - 0.35, 1.5, upperWallCenterZ, 0.7, 3.8, upperWallLen, '#423961', stagePhysMat);
+    addStaticBox(FIELD.lowerWidth * 0.5 + 0.35, 1.5, upperWallCenterZ, 0.7, 3.8, upperWallLen, '#423961', stagePhysMat);
 
     const lowerWallEndZ = FIELD.frontDropZ + 0.35;
     const lowerWallLen = lowerWallEndZ - FIELD.sideWallEndZ;
     const lowerWallCenterZ = (lowerWallEndZ + FIELD.sideWallEndZ) * 0.5;
-    const lowerWallMat = new THREE.MeshStandardMaterial({ color: '#cddfff', roughness: 0.38, metalness: 0.06 });
-    const blockerMat = new THREE.MeshStandardMaterial({ color: '#b4cefa', roughness: 0.4, metalness: 0.08 });
-    const outerCoverMat = new THREE.MeshStandardMaterial({ color: '#dce8ff', roughness: 0.48, metalness: 0.04 });
+    const lowerWallMat = new THREE.MeshStandardMaterial({ color: '#423961', roughness: 0.52, metalness: 0.08 });
+    const blockerMat = new THREE.MeshStandardMaterial({ color: '#d4a13d', roughness: 0.4, metalness: 0.25 });
+    const outerCoverMat = new THREE.MeshStandardMaterial({ color: '#2e2747', roughness: 0.6, metalness: 0.06 });
     const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
 
     [-1, 1].forEach(function buildLowerSideWall(dir) {
@@ -831,19 +897,10 @@
   }
 
   /**
-   * 左右の横穴（メダル回収溝）と手前有効落下口フレームの装飾を構築する
+   * 左右の横穴（メダル回収溝）用フック（手前の黄色バーは不要のため削除済み）
    */
   function buildSideHoleGutters() {
-    const THREE = global.THREE;
-    const frontFrameMat = new THREE.MeshStandardMaterial({
-      color: '#ffdf80',
-      emissive: '#e09f00',
-      emissiveIntensity: 0.14,
-      roughness: 0.3
-    });
-    const frontLip = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.25, 0.32), frontFrameMat);
-    frontLip.position.set(0, -0.32, FIELD.frontDropZ + 0.18);
-    scene.add(frontLip);
+    // 意図的に空
   }
 
   /**
@@ -960,7 +1017,7 @@
   }
 
   /**
-   * 高解像度3D背面モニター（1024×640 CanvasTexture、pusher.png 準拠3段構成）を構築する
+   * 3D背面モニター枠＆スクリーン基準メッシュを構築する（実表示はDOMオーバーレイを投影）
    */
   function build3DBackMonitor() {
     const THREE = global.THREE;
@@ -968,37 +1025,39 @@
     boardGroup.position.set(0, MONITOR.centerY, MONITOR.posZ);
     boardGroup.rotation.x = MONITOR.tiltX;
 
-    const frameGeo = new THREE.BoxGeometry(MONITOR.planeW + 0.66, MONITOR.planeH + 0.62, MONITOR.frameDepth);
+    const frameTex = createPixelCanvasTexture(16, 16, function drawFramePx(ctx, w, h) {
+      ctx.fillStyle = '#241c38';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#d4a13d';
+      ctx.fillRect(0, 0, w, 2);
+      ctx.fillRect(0, h - 2, w, 2);
+      ctx.fillRect(0, 0, 2, h);
+      ctx.fillRect(w - 2, 0, 2, h);
+    }, 4, 2);
+
+    const frameGeo = new THREE.BoxGeometry(MONITOR.planeW + 0.56, MONITOR.planeH + 0.50, MONITOR.frameDepth);
     const frameMat = new THREE.MeshStandardMaterial({
-      color: '#d8bce8',
-      roughness: 0.36,
-      metalness: 0.08
+      map: frameTex,
+      roughness: 0.48,
+      metalness: 0.14
     });
     const frameMesh = new THREE.Mesh(frameGeo, frameMat);
     frameMesh.position.set(0, 0, -MONITOR.frameDepth * 0.5);
     boardGroup.add(frameMesh);
 
-    const topBar = new THREE.Mesh(
-      new THREE.BoxGeometry(MONITOR.planeW + 0.3, 0.22, 0.22),
-      new THREE.MeshBasicMaterial({ color: '#ffd6e7' })
-    );
-    topBar.position.set(0, MONITOR.planeH * 0.5 + 0.26, 0.06);
-    boardGroup.add(topBar);
-
     backMonitorCanvas = document.createElement('canvas');
-    backMonitorCanvas.width = MONITOR.canvasW;
-    backMonitorCanvas.height = MONITOR.canvasH;
+    backMonitorCanvas.width = 64;
+    backMonitorCanvas.height = 32;
     backMonitorCtx = backMonitorCanvas.getContext('2d');
     backMonitorTex = new THREE.CanvasTexture(backMonitorCanvas);
-    if (THREE.LinearFilter) {
-      backMonitorTex.minFilter = THREE.LinearFilter;
-      backMonitorTex.magFilter = THREE.LinearFilter;
-    }
+    backMonitorTex.magFilter = THREE.NearestFilter;
+    backMonitorTex.minFilter = THREE.NearestFilter;
+    backMonitorTex.generateMipmaps = false;
 
     const screenGeo = new THREE.PlaneGeometry(MONITOR.planeW, MONITOR.planeH);
     const screenMat = new THREE.MeshBasicMaterial({ map: backMonitorTex });
     backMonitorMesh = new THREE.Mesh(screenGeo, screenMat);
-    backMonitorMesh.position.set(0, 0, 0.02);
+    backMonitorMesh.position.set(0, 0, 0.03);
     boardGroup.add(backMonitorMesh);
 
     scene.add(boardGroup);
@@ -1038,26 +1097,16 @@
       return;
     }
     const ctx = backMonitorCtx;
-    const W = MONITOR.canvasW;
-    const H = MONITOR.canvasH;
     const data = StateMod.getData();
 
     backMonitorDirty = false;
 
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
-    bgGrad.addColorStop(0, '#fff7fc');
-    bgGrad.addColorStop(0.52, '#f9f2ff');
-    bgGrad.addColorStop(1, '#eef8ff');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, W, H);
-
-    drawMonitorTopBar(ctx, data);
-    drawMonitorReelsArea(ctx, data);
-    drawMonitorBottomBar(ctx, data);
-
-    ctx.strokeStyle = '#d3a8e8';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, W - 8, H - 8);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#18243a';
+    ctx.fillRect(0, 0, 64, 32);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 62, 30);
 
     backMonitorTex.needsUpdate = true;
 
@@ -1082,10 +1131,9 @@
     leftOddsCanvas.height = 1024;
     leftOddsCtx = leftOddsCanvas.getContext('2d');
     leftOddsTex = new THREE.CanvasTexture(leftOddsCanvas);
-    if (THREE.LinearFilter) {
-      leftOddsTex.minFilter = THREE.LinearFilter;
-      leftOddsTex.magFilter = THREE.LinearFilter;
-    }
+    leftOddsTex.magFilter = THREE.NearestFilter;
+    leftOddsTex.minFilter = THREE.NearestFilter;
+    leftOddsTex.generateMipmaps = false;
     const leftMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(panelW, panelLen),
       new THREE.MeshBasicMaterial({ map: leftOddsTex })
@@ -1099,10 +1147,9 @@
     rightStockCanvas.height = 1024;
     rightStockCtx = rightStockCanvas.getContext('2d');
     rightStockTex = new THREE.CanvasTexture(rightStockCanvas);
-    if (THREE.LinearFilter) {
-      rightStockTex.minFilter = THREE.LinearFilter;
-      rightStockTex.magFilter = THREE.LinearFilter;
-    }
+    rightStockTex.magFilter = THREE.NearestFilter;
+    rightStockTex.minFilter = THREE.NearestFilter;
+    rightStockTex.generateMipmaps = false;
     const rightMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(panelW, panelLen),
       new THREE.MeshBasicMaterial({ map: rightStockTex })
@@ -1122,37 +1169,69 @@
     const ctx = leftOddsCtx;
     const W = 256;
     const H = 1024;
+    const RogueMod = MedalPusherTemplate.RogueState;
+    const mult =
+      RogueMod && typeof RogueMod.getInflationMultiplier === 'function'
+        ? RogueMod.getInflationMultiplier()
+        : 1;
+    const betVal =
+      RogueMod && typeof RogueMod.getInsertMedalValue === 'function'
+        ? RogueMod.getInsertMedalValue()
+        : 1;
 
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#eef6ff');
-    bg.addColorStop(1, '#dcebff');
-    ctx.fillStyle = bg;
+    ctx.fillStyle = '#1e2640';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#9ac0ef';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(6, 6, W - 12, H - 12);
+    ctx.strokeStyle = '#d4a13d';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(8, 8, W - 16, H - 16);
 
-    ctx.fillStyle = '#335b80';
-    ctx.font = '900 58px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('ODDS', W * 0.5, 290);
 
-    fillRoundRect(ctx, 20, 355, W - 40, 230, 34, '#ffffff', '#7fb2eb', 8);
-    ctx.fillStyle = '#1b4965';
-    ctx.font = '900 118px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-    ctx.fillText(String(data.slotOdds), W * 0.5, 474);
+    // 上段：JP 表示（モニターから移動）
+    ctx.fillStyle = '#7dffb3';
+    ctx.font = '900 44px monospace';
+    ctx.fillText('JP', W * 0.5, 118);
 
-    fillRoundRect(ctx, 36, 650, W - 72, 86, 43, '#e7eef7', 'rgba(70,90,120,0.28)', 5);
-    ctx.fillStyle = '#4e627a';
-    ctx.font = '900 42px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-    ctx.fillText('SLOT', W * 0.5, 695);
+    ctx.fillStyle = '#101526';
+    ctx.fillRect(22, 168, W - 44, 152);
+    ctx.strokeStyle = '#7dffb3';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(22, 168, W - 44, 152);
+
+    ctx.fillStyle = '#ffe066';
+    ctx.font = '900 58px monospace';
+    ctx.fillText(String(Math.round(data.jpPool || 0)), W * 0.5, 246);
+
+    // 中段：RATE（インフレ率）
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '900 44px monospace';
+    ctx.fillText('RATE', W * 0.5, 415);
+
+    ctx.fillStyle = '#101526';
+    ctx.fillRect(24, 468, W - 48, 200);
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(24, 468, W - 48, 200);
+
+    ctx.fillStyle = '#7dffb3';
+    ctx.font = '900 84px monospace';
+    ctx.fillText('x' + mult, W * 0.5, 570);
+
+    // 下段：STAGE & 現在の投入額面 (BET)
+    ctx.fillStyle = '#9db4e8';
+    ctx.font = '900 34px monospace';
+    ctx.fillText('STAGE ' + (data.rogue ? data.rogue.stage : 1), W * 0.5, 760);
+
+    ctx.fillStyle = '#74c0fc';
+    ctx.font = '900 36px monospace';
+    ctx.fillText('BET ' + formatCompactMedalLabel(betVal), W * 0.5, 845);
 
     leftOddsTex.needsUpdate = true;
   }
 
   /**
-   * 右レール天面の STOCK ランプ（縦8個）を描画する
+   * 右レール天面の WIN 表示（残り払い出し枚数）を描画する
    */
   function renderRightStockRailCanvas(data) {
     if (!rightStockCtx || !rightStockTex) {
@@ -1162,57 +1241,44 @@
     const W = 256;
     const H = 1024;
 
-    const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#f5f0ff');
-    bg.addColorStop(1, '#e8f3ff');
-    ctx.fillStyle = bg;
+    ctx.fillStyle = '#1e2640';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#b9a8e8';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(6, 6, W - 12, H - 12);
+    ctx.strokeStyle = '#d4a13d';
+    ctx.lineWidth = 12;
+    ctx.strokeRect(8, 8, W - 16, H - 16);
 
-    ctx.fillStyle = '#4e416e';
-    ctx.font = '900 52px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
+    ctx.fillStyle = '#ffd166';
+    ctx.font = '900 46px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('STOCK', W * 0.5, 76);
+    ctx.fillText('WIN', W * 0.5, 220);
 
-    const startY = 160;
-    const stepY = 92;
+    ctx.fillStyle = '#101526';
+    ctx.fillRect(22, 280, W - 44, 170);
+    ctx.strokeStyle = displayWinCount > 0 ? '#ff6b6b' : '#58688a';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(22, 280, W - 44, 170);
+
+    ctx.fillStyle = displayWinCount > 0 ? '#ffe066' : '#8b9dc3';
+    ctx.font = '900 52px monospace';
+    ctx.fillText(formatCompactMedalLabel(displayWinCount), W * 0.5, 368);
+
+    const stock = data.rogue ? data.rogue.sugorokuStock : 0;
+    ctx.fillStyle = '#a5d8ff';
+    ctx.font = '900 38px monospace';
+    ctx.fillText('STOCK', W * 0.5, 560);
+
     for (let i = 0; i < 8; i += 1) {
-      const cy = startY + i * stepY;
-      const isPurple = data.slotStock >= i + 9;
-      const isYellow = data.slotStock >= i + 1 && !isPurple;
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(W * 0.5, cy, isPurple ? 36 : 32, 0, Math.PI * 2);
-      if (isPurple) {
-        ctx.fillStyle = '#b46eff';
-        ctx.strokeStyle = '#6f2dbd';
-        ctx.shadowColor = '#b46eff';
-        ctx.shadowBlur = 18;
-      } else if (isYellow) {
-        ctx.fillStyle = '#ffe047';
-        ctx.strokeStyle = '#d49a00';
-        ctx.shadowColor = '#ffd000';
-        ctx.shadowBlur = 16;
-      } else {
-        ctx.fillStyle = '#e5ebf2';
-        ctx.strokeStyle = '#b5c3d1';
-      }
-      ctx.fill();
-      ctx.lineWidth = 8;
-      ctx.stroke();
-      ctx.restore();
+      const col = i % 2;
+      const row = Math.floor(i / 2);
+      const bx = 56 + col * 84;
+      const by = 630 + row * 78;
+      ctx.fillStyle = stock >= i + 1 ? '#ffd43b' : '#2a334d';
+      ctx.fillRect(bx, by, 58, 52);
+      ctx.strokeStyle = stock >= i + 1 ? '#fff3bf' : '#4a5878';
+      ctx.lineWidth = 5;
+      ctx.strokeRect(bx, by, 58, 52);
     }
-
-    const slotEnabled = Boolean(ConfigMod.CONFIG.features && ConfigMod.CONFIG.features.enableSlot);
-    const stockCap = Math.max(1, Number(ConfigMod.CONFIG.slot.stockCap) || 8);
-    fillRoundRect(ctx, 26, 898, W - 52, 86, 43, '#ffffff', '#b9a8e8', 6);
-    ctx.fillStyle = '#4b5c70';
-    ctx.font = slotEnabled ? '900 46px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif' : '900 34px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-    ctx.fillText(slotEnabled ? (data.slotStock + '/' + stockCap) : 'CUSTOM', W * 0.5, 943);
 
     rightStockTex.needsUpdate = true;
   }
@@ -1433,132 +1499,119 @@
   }
 
   /**
-   * 5WIN（青銀サファイア） / 50WIN（紅金ルビー）メダルの高視認性マテリアル配列を作成する
-   * @param {5 | 50} value
+   * 数値を 1 / 10 / 100 / 1K / 10K / 100K / 1M のコンパクト表記へ変換する
+   * @param {number} val
+   * @returns {string}
    */
-  function createSpecialMedalMaterials(value) {
-    const THREE = global.THREE;
-    const is50 = value === 50;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 256;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      const cx = 128;
-      const cy = 128;
-      const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 126);
-      if (is50) {
-        grad.addColorStop(0.0, '#ff85b3');
-        grad.addColorStop(0.58, '#e6195e');
-        grad.addColorStop(1.0, '#7a002e');
-      } else {
-        grad.addColorStop(0.0, '#80e5ff');
-        grad.addColorStop(0.58, '#1e88e5');
-        grad.addColorStop(1.0, '#0a3a7a');
-      }
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 256, 256);
-
-      // 外周ダブルリング装飾
-      ctx.beginPath();
-      ctx.arc(cx, cy, 114, 0, Math.PI * 2);
-      ctx.lineWidth = 10;
-      ctx.strokeStyle = is50 ? '#ffe066' : '#e0f4ff';
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, 98, 0, Math.PI * 2);
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = is50 ? 'rgba(255, 245, 190, 0.85)' : 'rgba(255, 255, 255, 0.72)';
-      ctx.stroke();
-
-      if (is50) {
-        // 50WIN用の放射線スター飾り
-        ctx.fillStyle = 'rgba(255, 238, 130, 0.92)';
-        for (let i = 0; i < 12; i += 1) {
-          const ang = (i / 12) * Math.PI * 2;
-          ctx.beginPath();
-          ctx.arc(cx + Math.cos(ang) * 106, cy + Math.sin(ang) * 106, 4.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      // 額面数字（白太縁取りで一目で判別可能）
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
-      ctx.font = '900 ' + (is50 ? 104 : 122) + 'px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-      ctx.lineWidth = 16;
-      ctx.strokeStyle = is50 ? '#4d001e' : '#08254d';
-      ctx.strokeText(String(value), cx, cy - 10);
-      ctx.fillStyle = is50 ? '#fff3a1' : '#ffffff';
-      ctx.fillText(String(value), cx, cy - 10);
-
-      // サブラベル WIN
-      ctx.font = '900 32px "M PLUS Rounded 1c", "Yu Gothic UI", sans-serif';
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = is50 ? '#4d001e' : '#08254d';
-      ctx.strokeText('WIN', cx, cy + 56);
-      ctx.fillStyle = is50 ? '#ffe066' : '#d6f5ff';
-      ctx.fillText('WIN', cx, cy + 56);
+  function formatCompactMedalLabel(val) {
+    const n = Math.max(0, Math.floor(Number(val) || 0));
+    if (n >= 1000000) {
+      return (n % 1000000 === 0 ? (n / 1000000) : (n / 1000000).toFixed(1)) + 'M';
     }
-
-    const faceTex = new THREE.CanvasTexture(canvas);
-    if (THREE.LinearFilter) {
-      faceTex.minFilter = THREE.LinearFilter;
-      faceTex.magFilter = THREE.LinearFilter;
+    if (n >= 1000) {
+      return (n % 1000 === 0 ? (n / 1000) : (n / 1000).toFixed(1)) + 'K';
     }
-
-    const rimMat = new THREE.MeshStandardMaterial({
-      color: is50 ? '#ff1e6e' : '#1e90ff',
-      emissive: is50 ? '#8a0038' : '#0055aa',
-      emissiveIntensity: is50 ? 0.32 : 0.24,
-      metalness: is50 ? 0.78 : 0.62,
-      roughness: is50 ? 0.18 : 0.24
-    });
-
-    const faceMat = new THREE.MeshStandardMaterial({
-      map: faceTex,
-      emissive: is50 ? '#6e1034' : '#0c3f78',
-      emissiveIntensity: is50 ? 0.26 : 0.18,
-      metalness: is50 ? 0.48 : 0.34,
-      roughness: is50 ? 0.22 : 0.28
-    });
-
-    return [rimMat, faceMat, faceMat];
+    return String(n);
   }
 
   /**
-   * 金額に応じた額面（10000以上→50WIN、500以上→5WIN、500未満→1WIN）へ分解してキューに積む
-   * 500以上の場合は残り500未満になるまで5WINメダルで払い出し、その後は1WIN（通常）メダルに切り替える
-   * @param {number} amount
-   * @param {boolean} capSmallShower
+   * 額面ごとのピクセルアート調メダルマテリアル配列をキャッシュ生成する (NearestFilter)
+   * @param {number} value
    */
-  function enqueueDenominationMedals(amount, capSmallShower) {
-    const num = Math.max(0, Math.floor(Number(amount) || 0));
-    if (num <= 0) {
+  function getMedalMaterialsForValue(value) {
+    const THREE = global.THREE;
+    const denom = Math.max(1, Math.floor(Number(value) || 1));
+    if (medalMatCache.has(denom)) {
+      return medalMatCache.get(denom);
+    }
+
+    // 額面別カラーパレット (1:金, 10:青銀, 100:翠緑, 1K:紅, 10K:紫, 100K+:虹金)
+    let pal = { rim: '#c9931a', bg: '#f2c14e', inner: '#ffd966', ring: '#9e6b00', text: '#4a2e00' };
+    if (denom >= 100000) {
+      pal = { rim: '#ff4da6', bg: '#ffe066', inner: '#fff5b8', ring: '#7b2cbf', text: '#3a005c' };
+    } else if (denom >= 10000) {
+      pal = { rim: '#7b2cbf', bg: '#9d4edd', inner: '#c77dff', ring: '#3c096c', text: '#ffffff' };
+    } else if (denom >= 1000) {
+      pal = { rim: '#c92a2a', bg: '#fa5252', inner: '#ff8787', ring: '#5c0000', text: '#fff5f5' };
+    } else if (denom >= 100) {
+      pal = { rim: '#0ca678', bg: '#20c997', inner: '#63e6be', ring: '#084c37', text: '#052b1f' };
+    } else if (denom >= 10) {
+      pal = { rim: '#1971c2', bg: '#339af0', inner: '#74c0fc', ring: '#0b325c', text: '#ffffff' };
+    }
+
+    const label = formatCompactMedalLabel(denom);
+    const tex = createPixelCanvasTexture(64, 64, function drawMedalPx(ctx, w, h) {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = pal.ring;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(32, 32, 27, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = pal.inner;
+      ctx.beginPath();
+      ctx.arc(32, 32, 21, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = pal.text;
+      const fontSize = label.length >= 4 ? 16 : label.length === 3 ? 20 : label.length === 2 ? 26 : 30;
+      ctx.font = 'bold ' + fontSize + 'px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 32, 33);
+    });
+
+    const rimMat = new THREE.MeshStandardMaterial({
+      color: pal.rim,
+      emissive: pal.ring,
+      emissiveIntensity: denom >= 10 ? 0.25 : 0.08,
+      metalness: 0.45,
+      roughness: 0.34
+    });
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissive: pal.ring,
+      emissiveIntensity: denom >= 10 ? 0.14 : 0.04,
+      metalness: 0.28,
+      roughness: 0.40
+    });
+    const mats = [rimMat, faceMat, faceMat];
+    medalMatCache.set(denom, mats);
+    return mats;
+  }
+
+  /**
+   * 1/100圧縮払い出しルールで額面分解しキューへ積む（合計額面がamountと厳密一致）
+   * - 1,000未満: 1メダル
+   * - 1,000〜9,999: 10メダル（端数は1メダル）
+   * - 10,000〜99,999: 100メダル（端数は10, 1メダル）
+   * - 100,000〜999,999: 1Kメダル（端数は100, 10, 1メダル）
+   * - 以降も約1/100の10の累乗で圧縮
+   * @param {number} amount
+   * @param {boolean} _capSmallShower
+   */
+  function enqueueDenominationMedals(amount, _capSmallShower) {
+    let remaining = Math.max(0, Math.floor(Number(amount) || 0));
+    if (remaining <= 0) {
       return;
     }
-    if (num >= 10000) {
-      const n50 = Math.floor(num / 50);
-      const remAfter50 = num % 50;
-      const n5 = Math.floor(remAfter50 / 5);
-      const n1 = remAfter50 % 5;
-      for (let i = 0; i < n50; i += 1) payoutMedalQueue.push(50);
-      for (let i = 0; i < n5; i += 1) payoutMedalQueue.push(5);
-      for (let i = 0; i < n1; i += 1) payoutMedalQueue.push(1);
-      payoutDisplayCapped = false;
-    } else if (num >= 500) {
-      const n5 = Math.ceil((num - 499) / 5);
-      const rem1 = num - n5 * 5;
-      for (let i = 0; i < n5; i += 1) payoutMedalQueue.push(5);
-      for (let i = 0; i < rem1; i += 1) payoutMedalQueue.push(1);
-      payoutDisplayCapped = false;
-    } else {
-      for (let i = 0; i < num; i += 1) payoutMedalQueue.push(1);
-      payoutDisplayCapped = false;
+    let denom = 1;
+    if (remaining >= 1000) {
+      const digits = Math.floor(Math.log10(remaining));
+      denom = Math.pow(10, Math.max(1, digits - 2));
     }
+    while (denom >= 1 && remaining > 0) {
+      const cnt = Math.floor(remaining / denom);
+      // 1/100圧縮ルールでも極端な枚数にならないよう上位から順番に積む
+      for (let i = 0; i < cnt; i += 1) {
+        payoutMedalQueue.push(denom);
+      }
+      remaining -= cnt * denom;
+      denom = Math.floor(denom / 10);
+    }
+    payoutDisplayCapped = false;
   }
 
   function updateJpPayoutOverlayUi(completed) {
@@ -1578,7 +1631,8 @@
       if (completed) {
         jpSubEl.textContent = '🎉 払い出し完了！合計 ' + jpPayoutTotalWin + ' WIN 🎉';
       } else {
-        const coinLabel = jpPayoutTotalWin >= 10000 ? '50WINメダル' : jpPayoutRemainingWin >= 500 ? '5WINメダル' : '1WINメダル';
+        const nextDenom = payoutMedalQueue.length > 0 ? payoutMedalQueue[0] : 1;
+        const coinLabel = formatCompactMedalLabel(nextDenom) + 'WINメダル';
         jpSubEl.textContent = '払い出し中：残り ' + jpPayoutRemainingWin + ' / ' + jpPayoutTotalWin + ' WIN（' + coinLabel + '）';
       }
     }
@@ -1602,21 +1656,25 @@
   }
 
   function buildChuckerGate() {
+    // 手前下のチェッカーリングは不要のため生成しない
+    chuckerGroup = null;
+    chuckerRingMat = null;
+  }
+
+  function createRaycasterFromClientPos(clientX, clientY) {
+    if (!renderer || !camera) {
+      return null;
+    }
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
     const THREE = global.THREE;
-    chuckerGroup = new THREE.Group();
-    chuckerGroup.position.set(0, -0.95, FIELD.frontDropZ + 0.35);
-
-    chuckerRingMat = new THREE.MeshStandardMaterial({
-      color: '#ffafcc',
-      emissive: '#ff70a6',
-      emissiveIntensity: 0.32,
-      roughness: 0.25
-    });
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.13, 12, 24), chuckerRingMat);
-    ring.rotation.x = Math.PI * 0.36;
-    chuckerGroup.add(ring);
-
-    scene.add(chuckerGroup);
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+    return raycaster;
   }
 
   function bindCanvasPointerEvents() {
@@ -1624,10 +1682,22 @@
       return;
     }
     const canvas = renderer.domElement;
+    let draggingGaugeSide = 0;
 
     canvas.addEventListener('pointerdown', function onPointerDown(ev) {
       if (ev.button !== 0) {
         return;
+      }
+      if (typeof callbacks.onPowerGaugePointerDown === 'function') {
+        const gaugeRay = createRaycasterFromClientPos(ev.clientX, ev.clientY);
+        if (gaugeRay) {
+          const hitSide = callbacks.onPowerGaugePointerDown(gaugeRay);
+          if (hitSide === -1 || hitSide === 1) {
+            draggingGaugeSide = hitSide;
+            pointerIsDown = false;
+            return;
+          }
+        }
       }
       if (check3DMonitorClick(ev.clientX, ev.clientY)) {
         return;
@@ -1640,6 +1710,15 @@
     });
 
     canvas.addEventListener('pointermove', function onPointerMove(ev) {
+      if (draggingGaugeSide !== 0) {
+        if (typeof callbacks.onPowerGaugePointerMove === 'function') {
+          const gaugeRay = createRaycasterFromClientPos(ev.clientX, ev.clientY);
+          if (gaugeRay) {
+            callbacks.onPowerGaugePointerMove(gaugeRay, draggingGaugeSide);
+          }
+        }
+        return;
+      }
       if (!pointerIsDown) {
         return;
       }
@@ -1648,6 +1727,7 @@
     });
 
     const stopPointer = function onPointerStop() {
+      draggingGaugeSide = 0;
       pointerIsDown = false;
     };
     global.addEventListener('pointerup', stopPointer);
@@ -1734,8 +1814,17 @@
       return false;
     }
 
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const normX = (clientX - rect.left) / rect.width;
+    const normY = (clientY - rect.top) / rect.height;
+    const side = normX < 0.5 ? -1 : 1;
+
+    if (typeof callbacks.onBoardPointerInput === 'function') {
+      manualInsertCooldownSec = 0.095;
+      return callbacks.onBoardPointerInput(side);
+    }
+
+    const ndcX = normX * 2 - 1;
+    const ndcY = -normY * 2 + 1;
     const THREE = global.THREE;
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
@@ -1749,6 +1838,40 @@
     const clampedX = Math.max(-3.7, Math.min(3.7, targetX));
 
     return insertPlayerMedalAtX(clampedX);
+  }
+
+  /**
+   * 背面パチンコ7チェッカー通過後に、スロープから上段プッシャーへ消費済み物理メダルを落とす
+   * @param {number} chuckerX
+   * @param {number} [medalValue=1]
+   */
+  function spawnMedalFromPachinkoChucker(chuckerX, medalValue) {
+    const pCfg = ConfigMod.CONFIG.physics;
+    const clampedX = Math.max(-3.9, Math.min(3.9, Number(chuckerX) || 0));
+    const safeZ = FIELD.backWallZ + pCfg.medalRadius + 0.12;
+    const resolvedVal = Math.max(1, Math.floor(Number(medalValue) || 1));
+    spawnMedalEntity(clampedX, 1.48, safeZ, true, {
+      vx: (Math.random() - 0.5) * 0.45,
+      vy: -1.1,
+      vz: 1.55,
+      wx: (Math.random() - 0.5) * 3,
+      wy: (Math.random() - 0.5) * 3,
+      wz: (Math.random() - 0.5) * 2
+    }, resolvedVal);
+  }
+
+  /**
+   * アイテムバフによる一時的なプッシャー物理変更を適用する
+   * @param {{ blockSideHoles?: boolean, speedMultiplier?: number }} mods
+   */
+  function setTemporaryPusherModifiers(mods) {
+    if (!mods) {
+      return;
+    }
+    tempBlockSideHoles = Boolean(mods.blockSideHoles);
+    const nextMult = Number(mods.speedMultiplier);
+    tempPusherSpeedMult = Number.isFinite(nextMult) && nextMult > 0 ? nextMult : 1.0;
+    updateSideHoles();
   }
 
   /**
@@ -1840,6 +1963,8 @@
    */
   function populateInitialFieldMedals() {
     const count = ConfigMod.CONFIG.game.initialFieldMedals;
+    const pCfg = ConfigMod.CONFIG.physics;
+    const upperMinZ = FIELD.backWallZ + pCfg.medalRadius + 0.15;
     const upperCount = Math.floor(count * 0.3);
     const midCount = Math.floor(count * 0.25);
     for (let i = 0; i < count; i += 1) {
@@ -1847,8 +1972,8 @@
       let y = 0.22;
       let z = 2.0;
       if (i < upperCount) {
-        y = 1.15 + (i % 2) * 0.22;
-        z = -3.5 + Math.random() * 3.5;
+        y = 1.12 + (i % 2) * 0.18;
+        z = upperMinZ + Math.random() * Math.max(1.2, 0.2 - upperMinZ);
       } else if (i < upperCount + midCount) {
         y = 0.22 + (i % 2) * 0.22;
         z = 1.95 + Math.random() * 4.05;
@@ -1863,33 +1988,25 @@
   }
 
   /**
-   * メダル物理エンティティを1枚生成する（coinPhysMat使用、1/5/50WIN対応）
+   * メダル物理エンティティを1枚生成する（coinPhysMat使用、1/10/100/1K/...WIN対応）
    * @param {number} x
    * @param {number} y
    * @param {number} z
    * @param {boolean} giveSlightTilt
    * @param {{ vx: number, vy: number, vz: number, wx: number, wy: number, wz: number }} [customMotion]
-   * @param {1 | 5 | 50} [medalValue]
+   * @param {number} [medalValue]
    */
   function spawnMedalEntity(x, y, z, giveSlightTilt, customMotion, medalValue) {
     const THREE = global.THREE;
     const CANNON = global.CANNON;
     const pCfg = ConfigMod.CONFIG.physics;
-    /** @type {1 | 5 | 50} */
-    const resolvedValue = medalValue === 50 ? 50 : medalValue === 5 ? 5 : 1;
+    const resolvedValue = Math.max(1, Math.floor(Number(medalValue) || 1));
 
     if (activeMedals.length >= pCfg.maxActiveMedals) {
       removeOutOfBoundsOrOldestMedal();
     }
 
-    let mat;
-    if (resolvedValue === 50 && sharedMedalMats50) {
-      mat = sharedMedalMats50;
-    } else if (resolvedValue === 5 && sharedMedalMats5) {
-      mat = sharedMedalMats5;
-    } else {
-      mat = activeMedals.length % 2 === 0 ? sharedMedalMatGold : sharedMedalMatPastel;
-    }
+    const mat = getMedalMaterialsForValue(resolvedValue);
     const mesh = new THREE.Mesh(sharedMedalGeo, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -1998,20 +2115,16 @@
     if (typeof StateMod.recordStatMax === 'function') {
       StateMod.recordStatMax('maxSingleWin', num);
     }
-    // 確変・ネオ確変の連続当選などで累計WINが500以上（/10000以上）になった場合も5WIN（/50WIN）メダルへ切り替える
-    if (displayWinCount >= 500) {
-      payoutMedalQueue.length = 0;
-      enqueueDenominationMedals(displayWinCount, false);
-    } else {
-      enqueueDenominationMedals(num, true);
-    }
+    // 額面圧縮と残りWINの完全一致を保証するため、常に累計displayWinCount全体からキューを再分解する
+    payoutMedalQueue.length = 0;
+    enqueueDenominationMedals(displayWinCount, false);
     markBackMonitorDirty();
   }
 
   /**
    * JP獲得時の盤上全額払い出し＆専用祝福演出を開始する（ダイレクト加算は一切しない）
    * 払い出し完了までボールは盤面に出さず、完了後に通常BGMへ戻してボールを排出する
-   * @param {'grow' | 'rainbow'} kind
+   * @param {'grow' | 'rainbow' | 'jackpot'} kind
    * @param {number} amount
    * @param {(() => void) | null} [onCompleteCb]
    */
@@ -2045,12 +2158,8 @@
     if (typeof StateMod.recordStatMax === 'function') {
       StateMod.recordStatMax('maxSingleWin', num);
     }
-    if (displayWinCount >= 500) {
-      payoutMedalQueue.length = 0;
-      enqueueDenominationMedals(displayWinCount, false);
-    } else {
-      enqueueDenominationMedals(num, false);
-    }
+    payoutMedalQueue.length = 0;
+    enqueueDenominationMedals(displayWinCount, false);
     updateJpPayoutOverlayUi(false);
     markBackMonitorDirty();
   }
@@ -2060,33 +2169,61 @@
   }
 
   /**
-   * 転がりが視認しやすい汎用テストボールメッシュを生成する
-   * @param {number} radius
+   * ボール種別（'rock': 岩石ボール / 'sp': SPボール）ごとのピクセルテクスチャを生成する
+   * @param {'rock'|'sp'} kind
    */
-  function createTestBallMesh(radius) {
-    const THREE = global.THREE;
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 128;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 256, 128);
-      ctx.fillStyle = '#5bb8ff';
-      ctx.fillRect(0, 48, 256, 32);
-      ctx.fillStyle = '#ffd166';
-      for (let i = 0; i < 4; i += 1) {
-        ctx.beginPath();
-        ctx.arc(32 + i * 64, 64, 10, 0, Math.PI * 2);
-        ctx.fill();
+  function createBallTextureForKind(kind) {
+    return createPixelCanvasTexture(64, 32, function drawBallPx(ctx, w, h) {
+      if (kind === 'rock') {
+        // 岩石ボール：茶・グレーのゴツゴツしたドット模様
+        ctx.fillStyle = '#6c5c52';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#8b7768';
+        ctx.fillRect(4, 4, 16, 10);
+        ctx.fillRect(28, 12, 18, 12);
+        ctx.fillRect(48, 2, 12, 12);
+        ctx.fillStyle = '#4e423a';
+        ctx.fillRect(16, 18, 14, 10);
+        ctx.fillRect(40, 20, 14, 8);
+        ctx.fillRect(0, 12, 8, 8);
+        ctx.fillStyle = '#a8978a';
+        ctx.fillRect(8, 6, 6, 4);
+        ctx.fillRect(32, 14, 6, 4);
+      } else {
+        // SPボール：黄金＆虹ストライプのドット模様
+        ctx.fillStyle = '#fff3bf';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#ffd43b';
+        ctx.fillRect(0, 8, w, 16);
+        ctx.fillStyle = '#ff6b6b';
+        ctx.fillRect(0, 12, w, 4);
+        ctx.fillStyle = '#74c0fc';
+        ctx.fillRect(0, 16, w, 4);
+        ctx.fillStyle = '#ffffff';
+        for (let i = 0; i < 4; i += 1) {
+          ctx.fillRect(6 + i * 16, 10, 4, 4);
+          ctx.fillRect(10 + i * 16, 18, 4, 4);
+        }
       }
-    }
-    const tex = new THREE.CanvasTexture(canvas);
-    const geo = new THREE.SphereGeometry(radius, 32, 24);
+    });
+  }
+
+  /**
+   * 転がりが視認しやすいボールメッシュを生成する
+   * @param {number} radius
+   * @param {'rock'|'sp'} [kind='sp']
+   */
+  function createTestBallMesh(radius, kind) {
+    const THREE = global.THREE;
+    const resolvedKind = kind === 'rock' ? 'rock' : 'sp';
+    const tex = createBallTextureForKind(resolvedKind);
+    const geo = new THREE.SphereGeometry(radius, 24, 18);
     const mat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.25,
-      metalness: 0.15
+      emissive: resolvedKind === 'sp' ? '#6e4f00' : '#1f1814',
+      emissiveIntensity: resolvedKind === 'sp' ? 0.28 : 0.05,
+      roughness: resolvedKind === 'rock' ? 0.85 : 0.22,
+      metalness: resolvedKind === 'rock' ? 0.05 : 0.35
     });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.castShadow = true;
@@ -2095,18 +2232,54 @@
   }
 
   /**
-   * 1球の汎用テストボールをスロープレーンから盤面へ投入する
+   * 盤面上のボールを消去・非表示化する
    */
-  function spawnOrResetFieldBall() {
+  function clearFieldBall() {
+    ballActiveOnField = false;
+    ballRailRollActive = false;
+    activeBallKind = 'none';
+    if (ballMesh) {
+      ballMesh.visible = false;
+    }
+    if (ballBody) {
+      ballBody.collisionResponse = true;
+      ballBody.velocity.set(0, 0, 0);
+      ballBody.position.set(0, 10, -10);
+    }
+  }
+
+  function getActiveBallKind() {
+    return activeBallKind;
+  }
+
+  /**
+   * 指定種別のボール（'rock' | 'sp'）をスロープレーンから盤面へ投入する
+   * @param {'rock'|'sp'|boolean} [kind='sp']
+   */
+  function spawnOrResetFieldBall(kind) {
     const CANNON = global.CANNON;
     const pCfg = ConfigMod.CONFIG.physics;
+    /** @type {'rock'|'sp'} */
+    const resolvedKind = kind === 'rock' ? 'rock' : 'sp';
 
     if (!ballMesh) {
-      ballMesh = createTestBallMesh(pCfg.ballRadius);
+      ballMesh = createTestBallMesh(pCfg.ballRadius, resolvedKind);
       scene.add(ballMesh);
     } else {
+      if (ballMesh.material) {
+        if (ballMesh.material.map && typeof ballMesh.material.map.dispose === 'function') {
+          ballMesh.material.map.dispose();
+        }
+        ballMesh.material.map = createBallTextureForKind(resolvedKind);
+        ballMesh.material.emissive.set(resolvedKind === 'sp' ? '#6e4f00' : '#1f1814');
+        ballMesh.material.emissiveIntensity = resolvedKind === 'sp' ? 0.28 : 0.05;
+        ballMesh.material.roughness = resolvedKind === 'rock' ? 0.85 : 0.22;
+        ballMesh.material.metalness = resolvedKind === 'rock' ? 0.05 : 0.35;
+        ballMesh.material.needsUpdate = true;
+      }
       ballMesh.visible = true;
     }
+    activeBallKind = resolvedKind;
 
     if (!ballBody) {
       ballBody = new CANNON.Body({
@@ -2313,7 +2486,7 @@
     }
     const CANNON = global.CANNON;
     const pCfg = ConfigMod.CONFIG.physics;
-    const omega = pCfg.pusherSpeed;
+    const omega = pCfg.pusherSpeed * tempPusherSpeedMult;
     const amp = pCfg.pusherAmplitude;
     const tiltRad = (pCfg.pusherTiltDegrees * Math.PI) / 180;
 
@@ -2333,7 +2506,12 @@
     const prevPeakIndex = Math.floor((prevPhase - Math.PI * 0.5) / (Math.PI * 2));
     const currPeakIndex = Math.floor((pusherPhase - Math.PI * 0.5) / (Math.PI * 2));
     if (currPeakIndex > prevPeakIndex && StateMod.runtime.autoInsertEnabled && StateMod.canInsertMedal()) {
-      triggerAutoBurstDrop(StateMod.getData().settings.autoBurstCount);
+      const burst = StateMod.getData().settings.autoBurstCount;
+      if (typeof callbacks.onAutoBurstRequest === 'function') {
+        callbacks.onAutoBurstRequest(burst);
+      } else {
+        triggerAutoBurstDrop(burst);
+      }
     }
   }
 
@@ -2351,8 +2529,6 @@
   }
 
   function syncMedalsAndCheckDrops(dt) {
-    const chuckerX = chuckerGroup ? chuckerGroup.position.x : 0;
-
     for (let i = activeMedals.length - 1; i >= 0; i -= 1) {
       const m = activeMedals[i];
       m.ageSec += dt;
@@ -2361,21 +2537,6 @@
 
       m.mesh.position.set(pos.x, pos.y, pos.z);
       m.mesh.quaternion.set(quat.x, quat.y, quat.z, quat.w);
-
-      const chackerScale = Math.max(0.4, Math.min(1.4, (Number(ConfigMod.CONFIG.physics.chackerSizePercent) || 80) / 100));
-      if (
-        !m.chuckerChecked &&
-        pos.z >= FIELD.frontDropZ - 0.15 &&
-        pos.y <= -0.25 &&
-        pos.y >= -1.65 &&
-        Math.abs(pos.x - chuckerX) <= 0.98 * chackerScale
-      ) {
-        m.chuckerChecked = true;
-        chuckerFlashSec = 0.25;
-        if (callbacks.onChuckerPass) {
-          callbacks.onChuckerPass();
-        }
-      }
 
       // 左右の横穴スリットから盤面外へ落ちたメダル、または背面壁裏へ外れたメダルは即座に番外ロスト回収
       const halfW = FIELD.lowerWidth * 0.5;
@@ -2493,19 +2654,18 @@
     ballMesh.quaternion.set(ballBody.quaternion.x, ballBody.quaternion.y, ballBody.quaternion.z, ballBody.quaternion.w);
 
     if (pos.y < -1.15 && pos.z >= FIELD.frontDropZ - 0.5) {
-      ballActiveOnField = false;
-      ballMesh.visible = false;
-      ballBody.velocity.set(0, 0, 0);
-      ballBody.position.set(0, 10, -10);
+      const fellKind = activeBallKind;
+      clearFieldBall();
 
       if (callbacks.onBallFellToKruun) {
-        callbacks.onBallFellToKruun();
+        callbacks.onBallFellToKruun(fellKind);
       }
       return;
     }
 
     if (pos.y < -3.0 || Math.abs(pos.z) > FIELD.frontDropZ + 4.5) {
-      spawnOrResetFieldBall();
+      const curKind = activeBallKind === 'rock' ? 'rock' : 'sp';
+      spawnOrResetFieldBall(curKind);
       return;
     }
 
@@ -2532,6 +2692,70 @@
     }
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
+  }
+
+  /**
+   * 3D背面モニターの4隅を2Dビューポート座標へ投影し、金枠内に必ず収まる内接矩形を返す
+   */
+  function getMonitorScreenRect() {
+    if (!backMonitorMesh || !camera || !renderer || !containerEl) {
+      return { left: 0, top: 0, width: 0, height: 0, visible: false };
+    }
+    const THREE = global.THREE;
+    const w = containerEl.clientWidth || renderer.domElement.clientWidth || 800;
+    const h = containerEl.clientHeight || renderer.domElement.clientHeight || 600;
+    const hw = MONITOR.planeW * 0.5;
+    const hh = MONITOR.planeH * 0.5;
+
+    if (backMonitorMesh.parent && typeof backMonitorMesh.parent.updateMatrixWorld === 'function') {
+      backMonitorMesh.parent.updateMatrixWorld(true);
+    }
+    backMonitorMesh.updateWorldMatrix(true, false);
+
+    // [0]: 左上, [1]: 右上, [2]: 左下, [3]: 右下
+    const corners = [
+      new THREE.Vector3(-hw, hh, 0),
+      new THREE.Vector3(hw, hh, 0),
+      new THREE.Vector3(-hw, -hh, 0),
+      new THREE.Vector3(hw, -hh, 0)
+    ];
+
+    const projected = [];
+    for (let i = 0; i < corners.length; i += 1) {
+      corners[i].applyMatrix4(backMonitorMesh.matrixWorld);
+      corners[i].project(camera);
+      if (corners[i].z < -1 || corners[i].z > 1) {
+        return { left: 0, top: 0, width: 0, height: 0, visible: false };
+      }
+      projected.push({
+        x: (corners[i].x * 0.5 + 0.5) * w,
+        y: (-corners[i].y * 0.5 + 0.5) * h
+      });
+    }
+
+    const tl = projected[0];
+    const tr = projected[1];
+    const bl = projected[2];
+    const br = projected[3];
+
+    // 4隅の内接矩形を取り、さらに2px相当の内側余白を設けて金枠から絶対にはみ出さないようにする
+    const padX = 2;
+    const padY = 2;
+    const left = Math.max(tl.x, bl.x) + padX;
+    const right = Math.min(tr.x, br.x) - padX;
+    const top = Math.max(tl.y, tr.y) + padY;
+    const bottom = Math.min(bl.y, br.y) - padY;
+
+    const rectW = Math.max(0, right - left);
+    const rectH = Math.max(0, bottom - top);
+    const visible = StateMod.runtime.phase === 'pusher' && rectW > 60 && rectH > 30;
+    return {
+      left: left,
+      top: top,
+      width: rectW,
+      height: rectH,
+      visible: visible
+    };
   }
 
   /**
@@ -2626,12 +2850,19 @@
     isJpPayoutActive: isJpPayoutActive,
     clearPayoutQueue: clearPayoutQueue,
     spawnMedalEntity: spawnMedalEntity,
+    spawnMedalFromPachinkoChucker: spawnMedalFromPachinkoChucker,
+    setTemporaryPusherModifiers: setTemporaryPusherModifiers,
     removeOutOfBoundsOrOldestMedal: removeOutOfBoundsOrOldestMedal,
     spawnOrResetFieldBall: spawnOrResetFieldBall,
+    clearFieldBall: clearFieldBall,
+    getActiveBallKind: getActiveBallKind,
     createTestBallMesh: createTestBallMesh,
     sync3DBackMonitorReels: sync3DBackMonitorReels,
     addDisplayWin: addDisplayWin,
     markBackMonitorDirty: markBackMonitorDirty,
+    getMonitorScreenRect: getMonitorScreenRect,
+    formatCompactMedalLabel: formatCompactMedalLabel,
+    createPixelCanvasTexture: createPixelCanvasTexture,
     getDebugGeometrySnapshot: getDebugGeometrySnapshot,
     getThreeContext: getThreeContext,
     handleResize: handleResize

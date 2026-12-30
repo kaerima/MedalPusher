@@ -4,20 +4,58 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3D Medal Pusher Template</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800;900&display=swap"
-    rel="stylesheet" />
+  <title>PusherQuest - Roguelike 3D Medal Pusher Prototype</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 
 <body>
   <main class="app-shell">
-    <!-- 1. 3Dプッシャー＆背面モニター統合ビューポート -->
+    <!-- 1. 3Dプッシャー＆背面パチンコ＆RPGモニター統合ビューポート -->
     <section class="viewport-stage">
       <div id="pusher-canvas-container" class="pusher-canvas-container"></div>
-      <div class="viewport-guide-pill">盤面クリック／ドラッグでメダル投入</div>
+
+      <!-- 背面モニター投影用 DOMオーバーレイ (file:// 環境でPNGをエラーゼロ表示) -->
+      <div id="monitor-rpg-overlay" class="monitor-rpg-overlay is-hidden" aria-label="RPG背面モニター"></div>
+
+      <!-- ミッション進行HUD -->
+      <div id="mission-hud-banner" class="mission-hud-banner is-hidden" aria-live="polite">
+        <span id="mission-hud-title" class="mission-hud-title">ミッション</span>
+        <span id="mission-hud-detail" class="mission-hud-detail">残り 30秒</span>
+      </div>
+
+      <!-- ステータスパネル (プッシャー上に重ねて表示・背面モニターに被らない位置・非ブロッキング) -->
+      <aside id="status-panel" class="status-panel is-hidden" aria-label="ステータスパネル">
+        <div class="status-panel-header">
+          <div class="status-panel-hero">
+            <img id="status-hero-preview" class="pixel-art status-hero-img" src="./image/player/player1.png" alt="主人公" />
+            <div>
+              <div class="status-panel-title">📊 ステータス &amp; スキル</div>
+              <div id="status-panel-sub" class="status-panel-sub">STAGE 1 / 倍率 x1 / 周回 0</div>
+            </div>
+          </div>
+          <button id="btn-close-status" type="button" class="px-mini-btn">✕</button>
+        </div>
+
+        <div id="status-upgrade-grid" class="status-upgrade-grid"></div>
+
+        <div class="status-section-title">✨ スキル枠（クリックで着脱） <span id="status-skill-cap">1/1</span></div>
+        <div id="status-skill-list" class="status-chip-row"></div>
+
+        <div class="status-section-title">🎒 アイテム（クリックで使用）</div>
+        <div id="status-item-list" class="status-chip-row"></div>
+      </aside>
+
+      <!-- 敗北リザルト / 強くてニューゲーム オーバーレイ -->
+      <div id="result-overlay" class="result-overlay is-hidden" role="dialog" aria-modal="true">
+        <div class="result-card">
+          <h2 class="result-title">💀 GAME OVER</h2>
+          <p id="result-reason" class="result-desc">HPが0になりました…</p>
+          <p id="result-summary" class="result-desc">所持メダルと引継ぎスキルを保持して周回できます</p>
+          <button id="btn-new-game-plus" type="button" class="px-btn px-btn-primary">🔄 強くてニューゲーム</button>
+        </div>
+      </div>
+
+      <div class="viewport-guide-pill">左右クリック／ドラッグでパチンコ投入</div>
       <div id="toast-layer" class="toast-layer"></div>
 
       <!-- 3Dクルーン抽選用 透過HUDオーバーレイ (ドラッグ傾け受付) -->
@@ -40,18 +78,39 @@
       </section>
     </section>
 
-    <!-- 2. 下部操作バー (設定 / AUTO / 実績) -->
+    <!-- 2. 下部操作バー (全体.jpg準拠: 設定 / AUTO / ステータス / 実績 ＋ 所持メダル・無料補給・デバッグ) -->
     <nav class="bottom-controls" aria-label="操作パネル">
       <button id="btn-settings" type="button" class="ctrl-btn ctrl-btn-gear" title="設定">⚙️</button>
       <button id="btn-auto" type="button" class="ctrl-btn ctrl-btn-auto">AUTO (5枚)</button>
+      <button id="btn-status" type="button" class="ctrl-btn ctrl-btn-status">📊 ステータス</button>
       <button id="btn-achievements" type="button" class="ctrl-btn ctrl-btn-achievements">🏆 実績</button>
+      <div class="hud-medal-pill" title="所持メダル">🪙 <strong id="hud-medal-count">300</strong></div>
+      <button id="btn-hud-refill" type="button" class="ctrl-btn ctrl-btn-refill" title="無料補給（50枚未満時+100枚）">🎁 補給</button>
+      <button id="btn-open-debug" type="button" class="ctrl-btn ctrl-btn-debug" title="説明用デバッグメニュー">🛠️</button>
     </nav>
   </main>
 
   <!-- 設定モーダル -->
   <div id="settings-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
-      <h2 class="modal-title">⚙️ 設定・音源確認</h2>
+      <h2 class="modal-title">⚙️ 設定・主人公選択</h2>
+
+      <div class="slider-setting-box">
+        <div class="slider-label-row">
+          <span class="section-subhead">主人公アイコン選択（./image/player/）</span>
+          <strong id="label-selected-player" class="slider-value-pill">勇者A</strong>
+        </div>
+        <div class="player-picker-row">
+          <button type="button" class="player-pick-btn is-active" data-player-icon="player1">
+            <img class="pixel-art player-pick-img" src="./image/player/player1.png" alt="勇者A" />
+            <span>勇者A (白銀)</span>
+          </button>
+          <button type="button" class="player-pick-btn" data-player-icon="player2">
+            <img class="pixel-art player-pick-img" src="./image/player/player2.png" alt="勇者B" />
+            <span>勇者B (紅蒼)</span>
+          </button>
+        </div>
+      </div>
 
       <div class="slider-setting-box">
         <div class="slider-label-row">
@@ -154,10 +213,76 @@
     </div>
   </div>
 
-  <!-- 隠しデバッグパネル (3D背面モニター: MEDAL -> 🏆 -> 右リール -> 中リール -> 左リール) -->
+  <!-- デバッグパネル（友人への説明用ショートカット＋物理調整） -->
   <div id="debug-modal" class="modal-backdrop is-hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
-      <h2 class="modal-title">🛠️ 隠しデバッグパネル</h2>
+      <h2 class="modal-title">🛠️ デバッグパネル（説明用ショートカット）</h2>
+
+      <p class="section-subhead">モード強制切替</p>
+      <div class="modal-actions">
+        <button id="btn-dbg-mode-normal" type="button" class="secondary-pastel-btn">通常マップ</button>
+        <button id="btn-dbg-mode-battle" type="button" class="secondary-pastel-btn">⚔️ ザコ戦</button>
+        <button id="btn-dbg-mode-boss" type="button" class="secondary-pastel-btn">👑 ボス戦</button>
+        <button id="btn-dbg-mode-result" type="button" class="secondary-pastel-btn">🔄 周回画面</button>
+      </div>
+
+      <p class="section-subhead">すごろくチャンス強制発動（出目指定）</p>
+      <div class="modal-actions">
+        <select id="select-dbg-dice" class="pastel-input" style="flex: 1;" aria-label="すごろく出目">
+          <option value="random">出目：ランダム</option>
+          <option value="1">出目：1</option>
+          <option value="2">出目：2</option>
+          <option value="3">出目：3</option>
+          <option value="4">出目：4</option>
+          <option value="5">出目：5</option>
+          <option value="6">出目：6</option>
+        </select>
+        <button id="btn-dbg-roll-dice" type="button" class="primary-pastel-btn">🎲 すごろく発動</button>
+      </div>
+
+      <p class="section-subhead">マップワープ</p>
+      <div class="modal-actions">
+        <button id="btn-dbg-warp-0" type="button" class="secondary-pastel-btn">0マス (開始)</button>
+        <button id="btn-dbg-warp-50" type="button" class="secondary-pastel-btn">50マス (ショップ)</button>
+        <button id="btn-dbg-warp-100" type="button" class="secondary-pastel-btn">100マス (ボス)</button>
+      </div>
+
+      <p class="section-subhead">ミッション強制開始</p>
+      <div class="modal-actions">
+        <button id="btn-dbg-mission-boulder" type="button" class="secondary-pastel-btn">🪨 落石除去</button>
+        <button id="btn-dbg-mission-snipe" type="button" class="secondary-pastel-btn">🎯 スナイプ</button>
+        <button id="btn-dbg-mission-barrage" type="button" class="secondary-pastel-btn">🔥 乱打</button>
+      </div>
+
+      <p class="section-subhead">インフレ倍率 強制変更</p>
+      <div class="modal-actions">
+        <button type="button" class="secondary-pastel-btn" data-dbg-mult="auto">AUTO</button>
+        <button type="button" class="secondary-pastel-btn" data-dbg-mult="1">1x</button>
+        <button type="button" class="secondary-pastel-btn" data-dbg-mult="2">2x</button>
+        <button type="button" class="secondary-pastel-btn" data-dbg-mult="5">5x</button>
+        <button type="button" class="secondary-pastel-btn" data-dbg-mult="10">10x</button>
+        <button type="button" class="secondary-pastel-btn" data-dbg-mult="100">100x</button>
+      </div>
+
+      <p class="section-subhead">付与＆1/100高額面払い出し確認</p>
+      <div class="modal-actions">
+        <button id="btn-dbg-grant-all" type="button" class="secondary-pastel-btn">🧰 スキル/アイテム全付与</button>
+        <button id="btn-dbg-add-1000" type="button" class="secondary-pastel-btn">所持 +1,000</button>
+        <button id="btn-dbg-add-10000" type="button" class="secondary-pastel-btn">所持 +10,000</button>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-dbg-payout-1200" type="button" class="secondary-pastel-btn">払出 1,200 (10枚)</button>
+        <button id="btn-dbg-payout-15000" type="button" class="secondary-pastel-btn">払出 15,000 (100枚)</button>
+        <button id="btn-dbg-payout-120000" type="button" class="secondary-pastel-btn">払出 120,000 (1K枚)</button>
+      </div>
+
+      <p class="section-subhead">3Dクルーン抽選検証</p>
+      <div class="modal-actions">
+        <select id="select-dbg-kruun-pocket" class="pastel-input" aria-label="クルーン出目固定">
+          <option value="random">出目：ランダム</option>
+        </select>
+        <button id="btn-debug-start-kruun" type="button" class="primary-pastel-btn">クルーン即起動</button>
+      </div>
 
       <p class="section-subhead">物理・摩擦リアルタイム調整（world.contactmaterials 即時更新）</p>
       <div class="slider-setting-box">
@@ -210,38 +335,13 @@
         <input id="slider-dbg-side-hole-height" type="range" class="pastel-range" min="0" max="1.0" step="0.02" value="0.40" />
       </div>
 
-      <p class="section-subhead">スロット検証</p>
-      <div class="slider-setting-box">
-        <div class="slider-label-row">
-          <span class="section-subhead">スロット当選確率 baseWinProb (0〜100%)</span>
-          <strong id="label-dbg-slot-base-win" class="slider-value-pill">16.0%</strong>
-        </div>
-        <input id="slider-dbg-slot-base-win" type="range" class="pastel-range" min="0" max="1.0" step="0.01" value="0.16" />
-      </div>
-      <div class="modal-actions">
-        <button id="btn-debug-force-win" type="button" class="secondary-pastel-btn">強制 当選</button>
-        <button id="btn-debug-force-lose" type="button" class="secondary-pastel-btn">強制 ハズレ</button>
-      </div>
-
-      <p class="section-subhead">3Dクルーン抽選検証</p>
-      <div class="modal-actions">
-        <select id="select-dbg-kruun-pocket" class="pastel-input" aria-label="クルーン出目固定">
-          <option value="random">出目：ランダム</option>
-        </select>
-        <button id="btn-debug-start-kruun" type="button" class="primary-pastel-btn">クルーン即起動</button>
-      </div>
-
       <p class="section-subhead">クイック操作</p>
       <div class="modal-actions">
         <button id="btn-debug-add-medals" type="button" class="secondary-pastel-btn">メダル +200枚</button>
         <button id="btn-debug-spawn-ball" type="button" class="secondary-pastel-btn">ボール再投入テスト</button>
-        <button id="btn-debug-add-stock" type="button" class="secondary-pastel-btn">保留 +2（スロットON時）</button>
       </div>
       <div class="modal-actions">
         <button id="btn-debug-reset-physics" type="button" class="secondary-pastel-btn">物理設定を初期値に戻す</button>
-        <button id="btn-debug-reset-slot" type="button" class="secondary-pastel-btn">スロット確率を初期値に戻す</button>
-      </div>
-      <div class="modal-actions">
         <button id="btn-debug-reset-all" type="button" class="danger-pastel-btn">🗑️ セーブ完全初期化</button>
       </div>
       <div class="modal-actions">
@@ -256,16 +356,19 @@
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
 
   <!-- アプリケーションスクリプト (依存順ロード) -->
-  <script defer src="./js/config.js?v=1"></script>
-  <script defer src="./js/state.js?v=1"></script>
-  <script defer src="./js/audio-manifest.js?v=1"></script>
-  <script defer src="./js/audio.js?v=1"></script>
-  <script defer src="./js/physics-pusher.js?v=1"></script>
-  <script defer src="./js/slot.js?v=1"></script>
-  <script defer src="./js/achievements.js?v=1"></script>
-  <script defer src="./js/lottery-3d.js?v=1"></script>
-  <script defer src="./js/ui-debug.js?v=1"></script>
-  <script defer src="./js/main.js?v=1"></script>
+  <script defer src="./js/config.js?v=2"></script>
+  <script defer src="./js/state.js?v=2"></script>
+  <script defer src="./js/rogue-state.js?v=2"></script>
+  <script defer src="./js/audio-manifest.js?v=2"></script>
+  <script defer src="./js/audio.js?v=2"></script>
+  <script defer src="./js/physics-pusher.js?v=2"></script>
+  <script defer src="./js/pachinko-board.js?v=2"></script>
+  <script defer src="./js/monitor-rpg.js?v=2"></script>
+  <script defer src="./js/slot.js?v=2"></script>
+  <script defer src="./js/achievements.js?v=2"></script>
+  <script defer src="./js/lottery-3d.js?v=2"></script>
+  <script defer src="./js/ui-debug.js?v=2"></script>
+  <script defer src="./js/main.js?v=2"></script>
 </body>
 
 </html>

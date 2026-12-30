@@ -37,12 +37,80 @@
    */
   const DEFAULT_CONFIG = {
     storage: {
-      saveKey: 'medalPusherTemplate_saveData_v1',
-      configKey: 'medalPusherTemplate_customConfig_v1'
+      saveKey: 'pusherquest_saveData_v1',
+      configKey: 'pusherquest_customConfig_v1'
     },
 
     features: {
       enableSlot: false
+    },
+
+    rogue: {
+      mapLength: 100,
+      shopStep: 50,
+      bossStep: 100,
+      sugorokuStockCap: 8,
+      playerIcons: [
+        { id: 'player1', label: '勇者A (白銀)', path: './image/player/player1.png' },
+        { id: 'player2', label: '勇者B (紅蒼)', path: './image/player/player2.png' }
+      ],
+      enemies: {
+        stage1: [
+          { name: 'グリーンスライム', path: './image/st1enemy/slime_green.png', hp: 55, atk: 12, def: 4, spd: 8 },
+          { name: 'キノコ兵', path: './image/st1enemy/character_monster_kinoko_green.png', hp: 75, atk: 16, def: 6, spd: 10 }
+        ],
+        stage1Boss: {
+          name: 'フォレストトレント',
+          path: './image/st1enemy/character_monster_treant_02_green.png',
+          hp: 190,
+          atk: 26,
+          def: 10,
+          spd: 9
+        },
+        stage2: [
+          { name: 'パープルスライム', path: './image/st2enemy/character_monster_slime_purple.png', hp: 90, atk: 20, def: 7, spd: 12 },
+          { name: '毒キノコ兵', path: './image/st2enemy/character_monster_kinoko_purple.png', hp: 115, atk: 24, def: 9, spd: 13 }
+        ],
+        stage2Boss: {
+          name: 'マッドブロッサム',
+          path: './image/st2enemy/character_monster_hana_01.png',
+          hp: 260,
+          atk: 34,
+          def: 14,
+          spd: 14
+        },
+        stage3: [
+          { name: 'レッドスライム', path: './image/st3enemy/character_monster_slime_red.png', hp: 135, atk: 28, def: 11, spd: 16 }
+        ],
+        stage3Boss: {
+          name: 'アビスブルー',
+          path: './image/st3enemy/blue_image.png',
+          hp: 360,
+          atk: 44,
+          def: 18,
+          spd: 16
+        }
+      },
+      treasures: [
+        './image/otakara/treasure_bronze_open.png',
+        './image/otakara/treasure_silver_open.png',
+        './image/otakara/treasure_gold_open.png',
+        './image/otakara/treasure_red_gold_open.png'
+      ],
+      skills: [
+        { id: 'power_slash', name: '渾身斬り', desc: 'スキル時ATK×3.0ダメージ', short: '3倍斬' },
+        { id: 'heal_aura', name: '癒しの光', desc: 'スキル時ATK×1.8＋HP25%回復', short: '攻+回復' },
+        { id: 'lucky_coin', name: '幸運のコイン', desc: '報酬WIN・宝箱が1.5倍', short: '報酬1.5x' }
+      ],
+      items: [
+        { id: 'blockSideHoles', name: '横穴塞ぎ', category: 'pusher', desc: '30秒間、左右の横穴を封鎖' },
+        { id: 'speedUpPusher', name: 'プッシャー加速', category: 'pusher', desc: '30秒間、プッシャー速度1.8倍' },
+        { id: 'doubleChucker', name: 'チェッカー2倍', category: 'pusher', desc: '30秒間、すごろく加算2倍' },
+        { id: 'directWin', name: 'ダイレクトWIN', category: 'pusher', desc: '手持ちに直接100×倍率WIN加算' },
+        { id: 'forceSix', name: '6だけ出る', category: 'map', desc: '次のすごろく出目を6に固定' },
+        { id: 'warpShop', name: 'ショップワープ', category: 'map', desc: '50マス目ショップへ即移動' },
+        { id: 'doubleMove', name: '2倍進める', category: 'map', desc: '次のすごろく移動歩数が2倍' }
+      ]
     },
 
     assets: {
@@ -69,14 +137,14 @@
 
     game: {
       initialMedals: 300,
-      initialFieldMedals: 96,
+      initialFieldMedals: 170,
       defaultAutoBurstCount: 5,
       minAutoBurstCount: 1,
       maxAutoBurstCount: 10
     },
 
     physics: {
-      physicsPresetVersion: 12,
+      physicsPresetVersion: 13,
       fixedTimeStep: 1 / 60,
       maxSubSteps: 3,
       maxDeltaSec: 0.05,
@@ -95,8 +163,8 @@
       stageRestitution: 0.2,
       coinRestitution: 0.15,
       pusherRestitution: 0.1,
-      medalRadius: 0.68,
-      medalThickness: 0.18,
+      medalRadius: 0.45,
+      medalThickness: 0.13,
       medalMass: 1.0,
       maxActiveMedals: 600,
       ballRadius: 0.86,

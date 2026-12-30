@@ -22,14 +22,19 @@
   /** @type {{
    *   onCameraPresetChange?: (preset: 'standard'|'overhead') => void,
    *   onHudDirty?: () => void,
+   *   onDebugSpawnBall?: () => void,
    *   onDebugAddStock?: (amount: number) => void,
    *   onPhysicsConfigChanged?: () => void,
    *   onDebugForceSpin?: (outcome: 'win'|'lose') => void,
    *   onDebugStartKruun?: () => void,
+   *   onDebugPayoutTest?: (amount: number) => void,
    *   onDebugResetAll?: () => void,
    *   onBackupImported?: () => void
    * }} */
   let uiCallbacks = {};
+
+  let statusPanelOpen = false;
+  let lastStatusRenderKey = '';
 
   /**
    * UIイベントと初期表示をセットアップする
@@ -80,6 +85,49 @@
       achBtn.addEventListener('click', function onOpenAchievements() {
         refreshAchievementsModal();
         openModal('achievements-modal');
+      });
+    }
+
+    const statusBtn = document.getElementById('btn-status');
+    if (statusBtn) {
+      statusBtn.addEventListener('click', function onToggleStatus() {
+        statusPanelOpen = !statusPanelOpen;
+        syncStatusPanelVisibility();
+      });
+    }
+
+    const closeStatusBtn = document.getElementById('btn-close-status');
+    if (closeStatusBtn) {
+      closeStatusBtn.addEventListener('click', function onCloseStatus() {
+        statusPanelOpen = false;
+        syncStatusPanelVisibility();
+      });
+    }
+
+    const hudRefillBtn = document.getElementById('btn-hud-refill');
+    if (hudRefillBtn) {
+      hudRefillBtn.addEventListener('click', function onHudRefill() {
+        const res = StateMod.performFreeRefill();
+        showWinToast(res.message);
+        refreshSettingsControls();
+        refreshHud();
+      });
+    }
+
+    const openDbgBtn = document.getElementById('btn-open-debug');
+    if (openDbgBtn) {
+      openDbgBtn.addEventListener('click', function onOpenDebugBtn() {
+        openModal('debug-modal');
+      });
+    }
+
+    const ngPlusBtn = document.getElementById('btn-new-game-plus');
+    if (ngPlusBtn) {
+      ngPlusBtn.addEventListener('click', function onNgPlusClick() {
+        if (MedalPusherTemplate.RogueState) {
+          MedalPusherTemplate.RogueState.executeNewGamePlus();
+          refreshHud();
+        }
       });
     }
   }
@@ -324,6 +372,131 @@
         handleJsonImportText(text, setBackupStatus);
       });
     }
+
+    // 主人公アイコン選択 (./image/player/player1.png / player2.png)
+    document.querySelectorAll('[data-player-icon]').forEach(function bindPlayerPick(btn) {
+      btn.addEventListener('click', function onPlayerPick() {
+        const rawId = btn.getAttribute('data-player-icon');
+        StateMod.getData().settings.playerIconId = rawId === 'player2' ? 'player2' : 'player1';
+        StateMod.saveToStorage();
+        if (MedalPusherTemplate.MonitorRpg) {
+          MedalPusherTemplate.MonitorRpg.forceRedraw();
+        }
+        refreshSettingsControls();
+        refreshStatusPanel(true);
+        showWinToast('主人公を変更しました');
+      });
+    });
+
+    // デバッグ：PusherQuest 説明用ショートカット
+    const bindClick = function bindById(id, fn) {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', fn);
+    };
+    const RogueMod = MedalPusherTemplate.RogueState;
+
+    bindClick('btn-dbg-mode-normal', function () {
+      if (RogueMod) RogueMod.debugSetMode('normal');
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-mode-battle', function () {
+      if (RogueMod) RogueMod.debugSetMode('battle');
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-mode-boss', function () {
+      if (RogueMod) RogueMod.debugSetMode('boss');
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-mode-result', function () {
+      if (RogueMod) RogueMod.debugSetMode('result');
+      closeActiveModal();
+      refreshHud();
+    });
+
+    bindClick('btn-dbg-roll-dice', function () {
+      const sel = /** @type {HTMLSelectElement | null} */ (document.getElementById('select-dbg-dice'));
+      const rawVal = sel ? sel.value : 'random';
+      const forced = rawVal === 'random' ? null : parseInt(rawVal, 10);
+      if (RogueMod) {
+        RogueMod.debugSetMode('normal');
+        RogueMod.triggerOrStockSugoroku(Number.isFinite(forced) ? forced : null);
+      }
+      closeActiveModal();
+      refreshHud();
+    });
+
+    bindClick('btn-dbg-warp-0', function () {
+      if (RogueMod) RogueMod.debugWarpToStep(0);
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-warp-50', function () {
+      if (RogueMod) RogueMod.debugWarpToStep(50);
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-warp-100', function () {
+      if (RogueMod) RogueMod.debugWarpToStep(100);
+      closeActiveModal();
+      refreshHud();
+    });
+
+    bindClick('btn-dbg-mission-boulder', function () {
+      if (RogueMod) RogueMod.startMission('boulder');
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-mission-snipe', function () {
+      if (RogueMod) RogueMod.startMission('snipe');
+      closeActiveModal();
+      refreshHud();
+    });
+    bindClick('btn-dbg-mission-barrage', function () {
+      if (RogueMod) RogueMod.startMission('barrage');
+      closeActiveModal();
+      refreshHud();
+    });
+
+    document.querySelectorAll('[data-dbg-mult]').forEach(function bindMult(btn) {
+      btn.addEventListener('click', function () {
+        const raw = btn.getAttribute('data-dbg-mult');
+        if (RogueMod) {
+          RogueMod.debugSetForcedMultiplier(raw === 'auto' ? null : Number(raw));
+        }
+        refreshHud();
+      });
+    });
+
+    bindClick('btn-dbg-grant-all', function () {
+      if (RogueMod) RogueMod.grantAllDebugSkillsAndItems();
+      refreshStatusPanel(true);
+      refreshHud();
+    });
+    bindClick('btn-dbg-add-1000', function () {
+      StateMod.addMedals(1000);
+      showWinToast('所持メダル +1,000');
+      refreshHud();
+    });
+    bindClick('btn-dbg-add-10000', function () {
+      StateMod.addMedals(10000);
+      showWinToast('所持メダル +10,000');
+      refreshHud();
+    });
+    bindClick('btn-dbg-payout-1200', function () {
+      closeActiveModal();
+      if (typeof uiCallbacks.onDebugPayoutTest === 'function') uiCallbacks.onDebugPayoutTest(1200);
+    });
+    bindClick('btn-dbg-payout-15000', function () {
+      closeActiveModal();
+      if (typeof uiCallbacks.onDebugPayoutTest === 'function') uiCallbacks.onDebugPayoutTest(15000);
+    });
+    bindClick('btn-dbg-payout-120000', function () {
+      closeActiveModal();
+      if (typeof uiCallbacks.onDebugPayoutTest === 'function') uiCallbacks.onDebugPayoutTest(120000);
+    });
 
     // デバッグ：クイック操作・強制スロット
     const dbgAddMedals = document.getElementById('btn-debug-add-medals');
@@ -648,8 +821,170 @@
     StateMod.runtime.activeModalId = null;
   }
 
+  function syncStatusPanelVisibility() {
+    const panel = document.getElementById('status-panel');
+    const btn = document.getElementById('btn-status');
+    if (panel) {
+      panel.classList.toggle('is-hidden', !statusPanelOpen);
+    }
+    if (btn) {
+      btn.classList.toggle('is-active', statusPanelOpen);
+    }
+    if (statusPanelOpen) {
+      refreshStatusPanel(true);
+    }
+  }
+
+  function refreshStatusPanel(force) {
+    if (!statusPanelOpen && !force) return;
+    const RogueMod = MedalPusherTemplate.RogueState;
+    if (!RogueMod) return;
+    const snap = RogueMod.getSnapshot();
+    const data = StateMod.getData();
+    const r = snap.rogue;
+    const iconId = data.settings.playerIconId || 'player1';
+
+    const key = [
+      iconId, r.stage, snap.multiplier, r.ngPlusCount,
+      r.hp, r.maxHp, r.atk, r.def, r.spd, r.luk,
+      r.statLevels.hp, r.statLevels.atk, r.statLevels.def, r.statLevels.spd, r.statLevels.luk,
+      r.ownedSkills.join(','), r.equippedSkills.join(','), r.skillCarryCapacity,
+      JSON.stringify(r.items)
+    ].join('|');
+    if (!force && key === lastStatusRenderKey) {
+      return;
+    }
+    lastStatusRenderKey = key;
+
+    const heroPreview = /** @type {HTMLImageElement | null} */ (document.getElementById('status-hero-preview'));
+    if (heroPreview) {
+      heroPreview.src = iconId === 'player2' ? './image/player/player2.png' : './image/player/player1.png';
+    }
+    const subEl = document.getElementById('status-panel-sub');
+    if (subEl) {
+      subEl.textContent = 'STAGE ' + r.stage + ' / 倍率 x' + snap.multiplier + ' / 周回 ' + r.ngPlusCount;
+    }
+
+    const gridEl = document.getElementById('status-upgrade-grid');
+    if (gridEl) {
+      const specs = [
+        { k: /** @type {const} */ ('hp'), label: '♡体力', val: r.hp + '/' + r.maxHp },
+        { k: /** @type {const} */ ('atk'), label: '⚔攻撃', val: String(r.atk) },
+        { k: /** @type {const} */ ('def'), label: '🛡防御', val: String(r.def) },
+        { k: /** @type {const} */ ('spd'), label: '👟素早', val: String(r.spd) },
+        { k: /** @type {const} */ ('luk'), label: '🍀幸運', val: String(r.luk) }
+      ];
+      gridEl.innerHTML = '';
+      specs.forEach(function renderStatBtn(s) {
+        const cost = RogueMod.getUpgradeCost(s.k);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'status-stat-btn';
+        btn.innerHTML =
+          '<span class="status-stat-name">' + s.label + '</span>' +
+          '<span class="status-stat-val">' + s.val + '</span>' +
+          '<span class="status-stat-cost">🪙' + cost + '</span>';
+        btn.addEventListener('click', function onUpgradeClick() {
+          const res = RogueMod.upgradeStat(s.k);
+          showWinToast(res.message);
+          refreshHud();
+          refreshStatusPanel(true);
+        });
+        gridEl.appendChild(btn);
+      });
+    }
+
+    const capEl = document.getElementById('status-skill-cap');
+    const maxSlots = Math.min(3, Math.max(1, r.skillCarryCapacity || 1));
+    if (capEl) {
+      capEl.textContent = r.equippedSkills.length + '/' + maxSlots;
+    }
+    const skillListEl = document.getElementById('status-skill-list');
+    if (skillListEl) {
+      skillListEl.innerHTML = '';
+      ConfigMod.CONFIG.rogue.skills.forEach(function renderSkillChip(sk) {
+        const owned = r.ownedSkills.indexOf(sk.id) >= 0;
+        const equipped = r.equippedSkills.indexOf(sk.id) >= 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'status-chip-btn' + (equipped ? ' is-equipped' : '');
+        btn.disabled = !owned;
+        btn.title = sk.desc;
+        btn.textContent = (equipped ? '★ ' : '') + sk.name + (owned ? ' (' + sk.short + ')' : ' (未所持)');
+        btn.addEventListener('click', function onSkillToggle() {
+          const res = RogueMod.toggleEquipSkill(sk.id);
+          showWinToast(res.message);
+          refreshStatusPanel(true);
+        });
+        skillListEl.appendChild(btn);
+      });
+    }
+
+    const itemListEl = document.getElementById('status-item-list');
+    if (itemListEl) {
+      itemListEl.innerHTML = '';
+      ConfigMod.CONFIG.rogue.items.forEach(function renderItemChip(item) {
+        const cnt = r.items[item.id] || 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'status-chip-btn';
+        btn.disabled = cnt <= 0;
+        btn.title = item.desc;
+        btn.textContent = item.name + ' ×' + cnt;
+        btn.addEventListener('click', function onItemUse() {
+          const res = RogueMod.useItem(item.id);
+          showWinToast(res.message);
+          refreshHud();
+          refreshStatusPanel(true);
+        });
+        itemListEl.appendChild(btn);
+      });
+    }
+  }
+
   function refreshHud() {
     refreshAutoButton();
+    const medalEl = document.getElementById('hud-medal-count');
+    if (medalEl) {
+      medalEl.textContent = String(StateMod.getData().medals);
+    }
+    const RogueMod = MedalPusherTemplate.RogueState;
+    if (RogueMod) {
+      const snap = RogueMod.getSnapshot();
+      const resultEl = document.getElementById('result-overlay');
+      if (resultEl) {
+        const isResult = snap.mode === 'result';
+        resultEl.classList.toggle('is-hidden', !isResult);
+        if (isResult) {
+          const reasonEl = document.getElementById('result-reason');
+          const sumEl = document.getElementById('result-summary');
+          if (reasonEl) reasonEl.textContent = snap.resultReason || 'HPが0になりました…';
+          if (sumEl) {
+            sumEl.textContent =
+              '所持メダル ' + StateMod.getData().medals + '枚 / 次周回スキル引継ぎ枠: ' +
+              Math.min(6, (snap.rogue.skillCarryCapacity || 1) + 1);
+          }
+        }
+      }
+      const missionBanner = document.getElementById('mission-hud-banner');
+      if (missionBanner) {
+        if (snap.activeMission) {
+          missionBanner.classList.remove('is-hidden');
+          const mt = document.getElementById('mission-hud-title');
+          const md = document.getElementById('mission-hud-detail');
+          if (mt) mt.textContent = snap.activeMission.title;
+          if (md) {
+            md.textContent =
+              snap.activeMission.desc + '（残り ' + Math.ceil(snap.activeMission.timerSec) + '秒）';
+          }
+        } else {
+          missionBanner.classList.add('is-hidden');
+        }
+      }
+      if (statusPanelOpen) {
+        refreshStatusPanel(false);
+      }
+    }
     if (uiCallbacks.onHudDirty) {
       uiCallbacks.onHudDirty();
     }
@@ -676,6 +1011,15 @@
     if (burstLabel) {
       burstLabel.textContent = settings.autoBurstCount + '枚';
     }
+
+    const iconId = settings.playerIconId === 'player2' ? 'player2' : 'player1';
+    const playerLabel = document.getElementById('label-selected-player');
+    if (playerLabel) {
+      playerLabel.textContent = iconId === 'player2' ? '勇者B' : '勇者A';
+    }
+    document.querySelectorAll('[data-player-icon]').forEach(function syncPlayerBtn(el) {
+      el.classList.toggle('is-active', el.getAttribute('data-player-icon') === iconId);
+    });
 
     const camBtn = document.getElementById('btn-toggle-camera');
     if (camBtn) {
@@ -831,7 +1175,10 @@
   }
 
   function update(_dt) {
-    // 拡張タイトル用の毎フレームUI更新フック
+    const RogueMod = MedalPusherTemplate.RogueState;
+    if (RogueMod && RogueMod.consumeDirty()) {
+      refreshHud();
+    }
   }
 
   MedalPusherTemplate.UI = {

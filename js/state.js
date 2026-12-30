@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * @file state.js
- * @description 汎用3Dメダルプッシャーテンプレート：セーブデータ管理・統計カウンター・JSONバックアップ
+ * @description PusherQuestプロトタイプ：セーブデータ管理・統計カウンター・JSONバックアップ
  */
 
 (function initStateModule(global) {
@@ -12,6 +12,27 @@
 
   /**
    * @typedef {'pusher'|'kruun'|'modal'} GamePhase
+   * @typedef {'player1'|'player2'} PlayerIconId
+   */
+
+  /**
+   * @typedef {Object} RogueSaveData
+   * @property {number} stage
+   * @property {number} step
+   * @property {number} sugorokuStock
+   * @property {number} hp
+   * @property {number} maxHp
+   * @property {number} atk
+   * @property {number} def
+   * @property {number} spd
+   * @property {number} luk
+   * @property {{ hp: number, atk: number, def: number, spd: number, luk: number }} statLevels
+   * @property {string[]} ownedSkills
+   * @property {string[]} equippedSkills
+   * @property {number} skillCarryCapacity
+   * @property {number} ngPlusCount
+   * @property {Record<string, number>} items
+   * @property {number} mapSeed
    */
 
   /**
@@ -41,10 +62,45 @@
    *   muted: boolean,
    *   cameraPreset: 'standard'|'overhead',
    *   autoBurstCount: number,
-   *   toastLogMode: 'all'|'minimal'|'none'
+   *   toastLogMode: 'all'|'minimal'|'none',
+   *   playerIconId: PlayerIconId
    * }} settings ユーザー設定値
    * @property {{ unlockedIds: string[] }} achievements 実績解除データ
+   * @property {RogueSaveData} rogue ローグライク進行データ
    */
+
+  /**
+   * 初期のローグライク進行データを生成する
+   * @returns {RogueSaveData}
+   */
+  function createInitialRogueData() {
+    return {
+      stage: 1,
+      step: 0,
+      sugorokuStock: 0,
+      hp: 100,
+      maxHp: 100,
+      atk: 18,
+      def: 10,
+      spd: 12,
+      luk: 8,
+      statLevels: { hp: 0, atk: 0, def: 0, spd: 0, luk: 0 },
+      ownedSkills: ['power_slash'],
+      equippedSkills: ['power_slash'],
+      skillCarryCapacity: 1,
+      ngPlusCount: 0,
+      items: {
+        blockSideHoles: 1,
+        speedUpPusher: 1,
+        doubleChucker: 0,
+        directWin: 0,
+        forceSix: 1,
+        warpShop: 0,
+        doubleMove: 1
+      },
+      mapSeed: Math.floor(Math.random() * 900000) + 100000
+    };
+  }
 
   /**
    * 新規の初期セーブデータを生成する
@@ -53,7 +109,7 @@
   function createInitialSaveData() {
     const cfg = ConfigMod.CONFIG;
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       medals: cfg.game.initialMedals,
       jpPool: cfg.jp.initial,
       slotStock: 0,
@@ -78,11 +134,13 @@
         muted: false,
         cameraPreset: 'standard',
         autoBurstCount: cfg.game.defaultAutoBurstCount,
-        toastLogMode: 'minimal'
+        toastLogMode: 'minimal',
+        playerIconId: 'player1'
       },
       achievements: {
         unlockedIds: []
-      }
+      },
+      rogue: createInitialRogueData()
     };
   }
 
@@ -150,6 +208,7 @@
         rawLogMode === 'all' || rawLogMode === 'minimal' || rawLogMode === 'none'
           ? rawLogMode
           : 'minimal';
+      base.settings.playerIconId = base.settings.playerIconId === 'player2' ? 'player2' : 'player1';
       base.settings.bgmVolume = Math.max(0, Math.min(1, Number(base.settings.bgmVolume) || 0));
       base.settings.seVolume = Math.max(0, Math.min(1, Number(base.settings.seVolume) || 0));
       base.settings.muted = Boolean(base.settings.muted);
@@ -159,6 +218,65 @@
       base.achievements.unlockedIds = raw.achievements.unlockedIds.filter(function isStr(id) {
         return typeof id === 'string';
       });
+    }
+
+    if (raw.rogue && typeof raw.rogue === 'object') {
+      const r = raw.rogue;
+      if (Number.isFinite(Number(r.stage))) {
+        base.rogue.stage = Math.max(1, Math.floor(Number(r.stage)));
+      }
+      if (Number.isFinite(Number(r.step))) {
+        base.rogue.step = Math.max(0, Math.min(100, Math.floor(Number(r.step))));
+      }
+      if (Number.isFinite(Number(r.sugorokuStock))) {
+        base.rogue.sugorokuStock = Math.max(0, Math.min(8, Math.floor(Number(r.sugorokuStock))));
+      }
+      ['hp', 'maxHp', 'atk', 'def', 'spd', 'luk', 'skillCarryCapacity', 'ngPlusCount', 'mapSeed'].forEach(function copyNum(key) {
+        const val = Number(r[key]);
+        if (Number.isFinite(val)) {
+          if (key === 'skillCarryCapacity') {
+            base.rogue.skillCarryCapacity = Math.max(1, Math.min(6, Math.floor(val)));
+          } else if (key === 'ngPlusCount') {
+            base.rogue.ngPlusCount = Math.max(0, Math.floor(val));
+          } else if (key === 'maxHp') {
+            base.rogue.maxHp = Math.max(10, Math.floor(val));
+          } else if (key === 'hp') {
+            base.rogue.hp = Math.max(0, Math.floor(val));
+          } else if (key === 'mapSeed') {
+            base.rogue.mapSeed = Math.max(1, Math.floor(val));
+          } else {
+            /** @type {Record<string, any>} */ (base.rogue)[key] = Math.max(0, Math.floor(val));
+          }
+        }
+      });
+      base.rogue.hp = Math.min(base.rogue.maxHp, base.rogue.hp);
+
+      if (r.statLevels && typeof r.statLevels === 'object') {
+        ['hp', 'atk', 'def', 'spd', 'luk'].forEach(function copyLv(k) {
+          const lv = Number(r.statLevels[k]);
+          if (Number.isFinite(lv) && lv >= 0) {
+            base.rogue.statLevels[k] = Math.floor(lv);
+          }
+        });
+      }
+      if (Array.isArray(r.ownedSkills)) {
+        base.rogue.ownedSkills = r.ownedSkills.filter(function isStr(id) {
+          return typeof id === 'string';
+        });
+      }
+      if (Array.isArray(r.equippedSkills)) {
+        base.rogue.equippedSkills = r.equippedSkills.filter(function isStr(id) {
+          return typeof id === 'string' && base.rogue.ownedSkills.indexOf(id) >= 0;
+        });
+      }
+      if (r.items && typeof r.items === 'object') {
+        Object.keys(base.rogue.items).forEach(function copyItem(k) {
+          const cnt = Number(r.items[k]);
+          if (Number.isFinite(cnt) && cnt >= 0) {
+            base.rogue.items[k] = Math.floor(cnt);
+          }
+        });
+      }
     }
 
     return base;
@@ -173,19 +291,17 @@
       const customCfgJson = global.localStorage.getItem(ConfigMod.CONFIG.storage.configKey);
       if (customCfgJson) {
         const parsedCfg = JSON.parse(customCfgJson);
-        // 物理プリセットのバージョンが古い場合は新デフォルトを優先する
         const savedPhysVer = parsedCfg && parsedCfg.physics ? parsedCfg.physics.physicsPresetVersion : undefined;
         if (parsedCfg && savedPhysVer !== ConfigMod.DEFAULT_CONFIG.physics.physicsPresetVersion) {
           delete parsedCfg.physics;
         }
-        // スロット確率プリセットのバージョンが古い場合も新デフォルトを優先する
         const savedSlotVer = parsedCfg && parsedCfg.slot ? parsedCfg.slot.slotPresetVersion : undefined;
         if (parsedCfg && savedSlotVer !== ConfigMod.DEFAULT_CONFIG.slot.slotPresetVersion) {
           delete parsedCfg.slot;
         }
-        // 音声フォルダ定義が旧設定で覆い隠されないよう除外
         if (parsedCfg) {
           delete parsedCfg.assets;
+          delete parsedCfg.rogue;
         }
         ConfigMod.mergeConfigObject(ConfigMod.CONFIG, parsedCfg);
       }
@@ -252,7 +368,7 @@
    */
   function exportBackupJson() {
     const payload = {
-      app: 'medal_pusher_template',
+      app: 'pusherquest_prototype',
       exportedAt: new Date().toISOString(),
       saveData: stateData,
       customConfig: ConfigMod.CONFIG
@@ -271,8 +387,8 @@
       if (!parsed || typeof parsed !== 'object') {
         return { ok: false, message: '不正なJSON形式です。' };
       }
-      if (parsed.app && parsed.app !== 'medal_pusher_template') {
-        return { ok: false, message: 'このテンプレート用のバックアップファイルではありません。' };
+      if (parsed.app && parsed.app !== 'pusherquest_prototype' && parsed.app !== 'medal_pusher_template') {
+        return { ok: false, message: 'PusherQuest用のバックアップファイルではありません。' };
       }
       const targetSave = parsed.saveData || parsed;
       const hasKnownField =
@@ -285,6 +401,7 @@
       if (parsed.customConfig && typeof parsed.customConfig === 'object') {
         const cfgPatch = ConfigMod.cloneDeep(parsed.customConfig);
         delete cfgPatch.assets;
+        delete cfgPatch.rogue;
         ConfigMod.mergeConfigObject(ConfigMod.CONFIG, cfgPatch);
         saveConfigToStorage();
       }
@@ -352,7 +469,7 @@
     const s = stateData.stats;
     s.totalDroppedMedals = Math.max(s.totalDroppedMedals || 0, s.totalInserted || 0);
     s.maxCredits = Math.max(s.maxCredits || 0, stateData.medals || 0);
-    s.maxStockCount = Math.max(s.maxStockCount || 0, stateData.slotStock || 0);
+    s.maxStockCount = Math.max(s.maxStockCount || 0, stateData.rogue.sugorokuStock || 0);
   }
 
   /**
@@ -370,11 +487,13 @@
   }
 
   /**
-   * メダル1枚投入時の統計更新とJPプール加算を実行する
+   * メダル投入時の統計更新とJPプール加算を実行する
+   * @param {number} [amount=1] 投入額面（消費枚数）
    */
-  function recordMedalInserted() {
+  function recordMedalInserted(amount) {
     const cfg = ConfigMod.CONFIG;
-    stateData.stats.totalInserted += 1;
+    const count = Math.max(1, Math.floor(Number(amount) || 1));
+    stateData.stats.totalInserted += count;
     stateData.stats.totalDroppedMedals = Math.max(
       stateData.stats.totalDroppedMedals || 0,
       stateData.stats.totalInserted
@@ -382,7 +501,7 @@
 
     stateData.jpPool = Math.min(
       cfg.jp.max,
-      Number((stateData.jpPool + cfg.jp.gainPerMedal).toFixed(2))
+      Number((stateData.jpPool + cfg.jp.gainPerMedal * count).toFixed(2))
     );
     saveToStorage();
   }
@@ -419,6 +538,7 @@
   MedalPusherTemplate.State = {
     runtime: runtime,
     getData: getData,
+    createInitialRogueData: createInitialRogueData,
     loadFromStorage: loadFromStorage,
     saveToStorage: saveToStorage,
     saveConfigToStorage: saveConfigToStorage,
